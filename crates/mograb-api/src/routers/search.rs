@@ -199,7 +199,7 @@ pub async fn search_local(
     if query.q.is_empty() {
         return Err(ApiError(MoGrabError::task_parameter("缺少查询参数 q")));
     }
-    let limit = query.limit.clamp(1, 200);
+    let limit = query.limit.clamp(1, 500);
     let hits = state
         .app
         .chapters

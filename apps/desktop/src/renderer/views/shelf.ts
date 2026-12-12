@@ -22,7 +22,7 @@ import {
   listChapters,
   updateBook,
 } from '../api.js';
-import { el, replace } from '../dom.js';
+import { el, exportOptions, limitSelect, replace } from '../dom.js';
 import type { View } from './view.js';
 
 export interface ShelfInitialTarget {
@@ -39,6 +39,8 @@ export interface ShelfViewDeps {
 export function createShelfView(deps: ShelfViewDeps): View {
   const root = el('section', { class: 'view' });
   let disposed = false;
+  const limit = limitSelect(200, 500);
+  limit.onchange = () => void loadShelf();
   let allBooks: BookOut[] = [];
   let selectedBook: BookOut | null = null;
   let chapters: ChapterSummaryOut[] = [];
@@ -58,7 +60,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
       el('p', { class: 'hint' }, '正在加载本地藏书…'),
     );
     try {
-      allBooks = await listBooks(200);
+      allBooks = await listBooks(Number(limit.value));
       if (disposed) return;
       renderShelf();
     } catch (error) {
@@ -205,7 +207,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
       root,
       el('h1', {}, '书架'),
       el('p', { class: 'hint' }, '管理本地已入库书籍、增量检查更新、导出电子书及阅读章节。'),
-      el('div', { class: 'toolbar' }, searchInput, refreshBtn),
+      el('div', { class: 'toolbar' }, searchInput, limit, refreshBtn),
       el('div', { class: 'status' }, countSpan),
       listContainer,
     );
@@ -240,13 +242,19 @@ export function createShelfView(deps: ShelfViewDeps): View {
       '检查更新',
     );
 
-    const formatSelect = el(
-      'select',
-      { class: 'input select-sm' },
-      el('option', { value: 'epub' }, 'EPUB'),
-      el('option', { value: 'txt' }, 'TXT'),
-      el('option', { value: 'markdown' }, 'Markdown'),
-    );
+    const { format: formatSelect, output, params } = exportOptions(false);
+    const download = el('button', { class: 'btn', onclick: () => queueDownload(false) }, '下载缺失章节');
+    const combined = el('button', { class: 'btn', onclick: () => queueDownload(true) }, '下载并导出');
+    async function queueDownload(withExport: boolean) {
+      if (!book) return;
+      download.disabled = combined.disabled = true;
+      try {
+        await createTask({ type: 'download_book', bookId: book.id, params: withExport ? params() : {} });
+        if (!disposed) deps.onGoToTasks();
+      } catch (error) {
+        deps.onNotify(formatError(error), 'error');
+      } finally { download.disabled = combined.disabled = false; }
+    }
     const exportBtn = el(
       'button',
       {
@@ -313,7 +321,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
       exportBtn.disabled = true;
       try {
         const fmt = (formatSelect.value || 'epub') as ExportFormat;
-        await createExport({ book_id: book.id, format: fmt });
+        await createExport({ book_id: book.id, format: fmt, output: output.value.trim() || null });
         deps.onNotify(`已提交导出作业：《${book.title}》(${fmt.toUpperCase()})`);
         deps.onGoToTasks();
       } catch (error) {
@@ -389,11 +397,12 @@ export function createShelfView(deps: ShelfViewDeps): View {
         'div',
         { class: 'detail-header' },
         backBtn,
-        el('div', { class: 'detail-actions' }, checkUpdateBtn, formatSelect, exportBtn),
+        el('div', { class: 'detail-actions' }, checkUpdateBtn, download),
       ),
       el('h1', {}, book.title),
       el('p', { class: 'hint' }, meta),
       book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
+      el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
       diffLine,
       el('div', { class: 'toolbar' }, filterInput),
       tocList,

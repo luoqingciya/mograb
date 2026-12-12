@@ -373,6 +373,7 @@ async fn save_settings(patch: SettingsPatch) -> Result<AppSettings, String> {
 async fn clear_http_cache(
     runtime: tauri::State<'_, Arc<AppRuntime>>,
     expired_only: bool,
+    source_id: Option<String>,
 ) -> Result<ClearCacheResult, String> {
     let app = {
         let guard = runtime.server.lock().await;
@@ -380,7 +381,12 @@ async fn clear_http_cache(
     }
     .ok_or_else(|| "当前连接的是外部独立服务，请改用命令行 `mog cache clear`".to_string())?;
 
-    let removed = if expired_only {
+    let removed = if let Some(id) = source_id {
+        app.cache
+            .invalidate_source(&id)
+            .await
+            .map_err(|e| e.message().to_string())?
+    } else if expired_only {
         app.cache
             .purge_expired()
             .await
@@ -408,6 +414,107 @@ async fn clear_http_cache(
     })
 }
 
+#[tauri::command]
+fn init_config(overwrite: bool) -> Result<String, String> {
+    let paths = get_paths(Some(&resolve_data_dir()));
+    mograb_core::config::write_default_config(&paths.config_file, overwrite)
+        .map(|path| path.display().to_string())
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+async fn source_tool(path: String, action: String, name: String) -> Result<String, String> {
+    use mograb_core::source::{
+        development::{resolve_source_manifest, source_template},
+        lint, load_cases, load_source_file, run_cases,
+    };
+    let path = Path::new(&path);
+    if !path.is_absolute() {
+        return Err("请输入绝对路径".into());
+    }
+    if action == "init" {
+        if !mograb_core::domain::source::SOURCE_ID_RE.is_match(&name) {
+            return Err("书源 ID 需以小写字母开头，仅含小写字母、数字、- 或 _".into());
+        }
+        let dir = path.join(&name);
+        let (yaml, cases, html) = source_template(&name);
+        fs::create_dir(&dir).map_err(|e| format!("无法新建目录（不会覆盖已有目录）：{e}"))?;
+        let write = || -> std::io::Result<()> {
+            fs::create_dir(dir.join("fixtures"))?;
+            fs::write(dir.join("source.yaml"), yaml)?;
+            fs::write(dir.join("fixtures/cases.yaml"), cases)?;
+            fs::write(dir.join("fixtures/search.html"), html)
+        };
+        write().map_err(|e| e.to_string())?;
+        return Ok(format!("已创建 {}", dir.display()));
+    }
+    let (manifest, dir) = resolve_source_manifest(path)?;
+    let spec = load_source_file(&manifest).map_err(|e| e.message().to_string())?;
+    let report = lint(&spec);
+    if action == "lint" || !report.is_ready() {
+        return Ok(format!("{:#}", report.to_json_value()));
+    }
+    if action != "test" {
+        return Err("未知操作".into());
+    }
+    let cases = load_cases(&dir).map_err(|e| e.message().to_string())?;
+    if cases.is_empty() {
+        return Err("没有测试用例".into());
+    }
+    Ok(run_cases(&spec, &cases, &dir)
+        .await
+        .into_iter()
+        .map(|r| {
+            format!(
+                "{} · {} · {}",
+                if r.ok { "通过" } else { "失败" },
+                r.case.capability.as_str(),
+                r.summary
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+#[tauri::command]
+async fn read_logs(target: String, lines: usize) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let dir = get_paths(Some(&resolve_data_dir())).logs_dir;
+    let path = mograb_core::logging::log_path(&dir, &target).ok_or("未知日志类型")?;
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    const MAX: u64 = 1024 * 1024;
+    let start = f
+        .metadata()
+        .map_err(|e| e.to_string())?
+        .len()
+        .saturating_sub(MAX);
+    f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.take(MAX)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    // A bounded read can start inside a UTF-8 character or an ANSI sequence.
+    let bytes = if start > 0 {
+        buf.iter()
+            .position(|&b| b == b'\n')
+            .map_or(buf.as_slice(), |i| &buf[i + 1..])
+    } else {
+        buf.as_slice()
+    };
+    let raw = String::from_utf8_lossy(bytes);
+    let mut tail = raw
+        .lines()
+        .rev()
+        .take(lines.clamp(1, 1000))
+        .collect::<Vec<_>>();
+    tail.reverse();
+    Ok(mograb_core::logging::plain_log_text(&tail.join("\n")).into_owned())
+}
+
 async fn shutdown_backend(runtime: &Arc<AppRuntime>) {
     let handle = runtime.server.lock().await.take();
     let Some(mut handle) = handle else {
@@ -433,6 +540,9 @@ pub fn run() {
             backend_wait,
             get_app_info,
             save_settings,
+            read_logs,
+            source_tool,
+            init_config,
             clear_http_cache
         ])
         .setup(move |app| {

@@ -6,6 +6,8 @@ import type { SourceDetail, SourceOut } from '../../shared/types.js';
 import { SOURCE_HEALTH_LABEL } from '../../shared/types.js';
 import {
   ApiError,
+  clearHttpCache,
+  sourceTool,
   disableSource,
   doctorSource,
   enableSource,
@@ -15,7 +17,7 @@ import {
   removeSource,
   rescanSources,
 } from '../api.js';
-import { el, replace } from '../dom.js';
+import { confirmAction, el, replace } from '../dom.js';
 import type { View } from './view.js';
 
 export interface SourcesViewDeps {
@@ -23,6 +25,26 @@ export interface SourcesViewDeps {
 }
 
 export function createSourcesView(deps: SourcesViewDeps): View {
+  const live = el('input', { type: 'checkbox' });
+  const path = el('input', { class: 'input', placeholder: '书源文件或目录的绝对路径' });
+  const name = el('input', { class: 'input', placeholder: '新书源 ID，如 demo' });
+  const report = el('pre', { class: 'console' });
+  const tools = el('fieldset', { class: 'stack' });
+  async function runTool(action: string) {
+    tools.disabled = true;
+    report.textContent = '处理中…';
+    try {
+      report.textContent = await sourceTool(path.value.trim(), action, name.value.trim());
+    } catch (error) { report.textContent = String(error); }
+    finally { tools.disabled = false; }
+  }
+  tools.append(
+    el('div', { class: 'inline-form' }, path,
+      el('button', { class: 'btn', onclick: () => runTool('lint') }, '静态检查'),
+      el('button', { class: 'btn', onclick: () => runTool('test') }, '离线测试')),
+    el('div', { class: 'inline-form' }, name,
+      el('button', { class: 'btn', onclick: () => runTool('init') }, '在上方目录新建书源')),
+    report);
   const status = el('div', { class: 'status' });
   const listEl = el('div', { class: 'results' });
   const installFeedback = el('div', { class: 'status' });
@@ -171,7 +193,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
   async function handleDoctor(src: SourceOut): Promise<void> {
     try {
       deps.onNotify(`正在体检书源：${src.name}…`);
-      const updated = await doctorSource(src.id, true);
+      const updated = await doctorSource(src.id, live.checked);
       if (disposed) return;
       sources = sources.map((s) => (s.id === updated.id ? updated : s));
       render();
@@ -270,6 +292,13 @@ export function createSourcesView(deps: SourcesViewDeps): View {
             },
             '体检',
           ),
+          el('button', { class: 'btn btn-sm', onclick: async () => {
+            if (!await confirmAction('清理「' + src.name + '」的 HTTP 缓存？', '清理')) return;
+            try {
+              const result = await clearHttpCache(false, src.id);
+              deps.onNotify('已清理 ' + result.removed + ' 条缓存');
+            } catch (error) { deps.onNotify(formatError(error), 'error'); }
+          } }, '清缓存'),
           el(
             'button',
             {
@@ -300,6 +329,9 @@ export function createSourcesView(deps: SourcesViewDeps): View {
                 `网络白名单：${(detail.permissions.network ?? []).join(', ') || '未声明'}`,
               ),
               el('div', { class: 'card-sub mono' }, `文件：${detail.path}`),
+              detail.rules ? el('details', {},
+                el('summary', { class: 'drawer-summary' }, '完整书源规则'),
+                el('pre', { class: 'console' }, detail.rules)) : null,
             )
           : null;
 
@@ -355,6 +387,26 @@ export function createSourcesView(deps: SourcesViewDeps): View {
       rescanBtn,
     ),
     installDrawer,
+    el('details', { class: 'drawer' },
+      el('summary', { class: 'drawer-summary' }, '书源开发 · 静态检查、离线测试与新建'), tools),
+    el('div', { class: 'toolbar' },
+      el('label', {}, live, ' 体检时联网访问首页'),
+      el('button', { class: 'btn btn-sm', onclick: async event => {
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = live.disabled = true;
+        let failed = 0;
+        try {
+          for (const src of sources) {
+            if (disposed) return;
+            try { await doctorSource(src.id, live.checked); }
+            catch { failed++; }
+          }
+          if (!disposed) {
+            await refresh();
+            deps.onNotify('体检完成，调用失败 ' + failed + ' 个');
+          }
+        } finally { button.disabled = live.disabled = false; }
+      } }, '全部体检')),
     status,
     listEl,
   );

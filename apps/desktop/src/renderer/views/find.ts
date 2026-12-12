@@ -4,7 +4,7 @@
 
 import type { BookOut, LocalHit } from '../../shared/types.js';
 import { ApiError, listBooks, searchLocal } from '../api.js';
-import { el, replace } from '../dom.js';
+import { el, limitSelect, replace } from '../dom.js';
 import type { View } from './view.js';
 
 export interface FindViewDeps {
@@ -55,7 +55,8 @@ export function createFindView(deps: FindViewDeps): View {
   const status = el('div', { class: 'status' });
   const results = el('div', { class: 'results' });
 
-  const form = el('form', { class: 'search-bar wide' }, input, bookSelect, submit);
+  const limit = limitSelect(50, 500);
+  const form = el('form', { class: 'search-bar wide' }, input, bookSelect, limit, submit);
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -64,7 +65,7 @@ export function createFindView(deps: FindViewDeps): View {
 
   async function loadBooksFilter(): Promise<void> {
     try {
-      const books: BookOut[] = await listBooks(200);
+      const books: BookOut[] = await listBooks(500);
       replace(
         bookSelect,
         el('option', { value: '' }, `全部书籍 (${books.length})`),
@@ -85,7 +86,7 @@ export function createFindView(deps: FindViewDeps): View {
 
     try {
       const bookId = bookSelect.value.trim() || undefined;
-      const res = await searchLocal(kw, bookId, 50);
+      const res = await searchLocal(kw, bookId, Number(limit.value));
       if (res.items.length === 0) {
         replace(status, el('span', { class: 'muted' }, `未找到包含 “${kw}” 的正文`));
         return;

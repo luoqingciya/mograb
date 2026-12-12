@@ -36,6 +36,11 @@ export function configure(url: string, apiToken: string): void {
   token = apiToken;
 }
 
+export async function copyApiToken(): Promise<void> {
+  assertConfigured();
+  await navigator.clipboard.writeText(token);
+}
+
 export function getBaseUrl(): string {
   return baseUrl;
 }
@@ -124,8 +129,8 @@ export function saveSettings(patch: SettingsPatchInput): Promise<AppSettingsOut>
   return invokeTauri<AppSettingsOut>('save_settings', { patch });
 }
 
-export function clearHttpCache(expiredOnly = false): Promise<ClearCacheResult> {
-  return invokeTauri<ClearCacheResult>('clear_http_cache', { expiredOnly });
+export function clearHttpCache(expiredOnly = false, sourceId?: string): Promise<ClearCacheResult> {
+  return invokeTauri<ClearCacheResult>('clear_http_cache', { expiredOnly, sourceId });
 }
 
 // ---------------------------------------------------------------------------
@@ -201,8 +206,15 @@ export function searchLocal(
 // ---------------------------------------------------------------------------
 // 书籍与章节
 // ---------------------------------------------------------------------------
-export function listBooks(limit = 50): Promise<BookOut[]> {
-  return request<BookOut[]>(`/books?limit=${limit}`);
+export async function listBooks(limit = 50): Promise<BookOut[]> {
+  const books: BookOut[] = [];
+  while (books.length < limit) {
+    const size = Math.min(200, limit - books.length);
+    const page = await request<BookOut[]>(`/books?limit=${size}&offset=${books.length}`);
+    books.push(...page);
+    if (page.length < size) break;
+  }
+  return books;
 }
 
 export function getBook(bookId: string): Promise<BookOut> {
@@ -250,8 +262,8 @@ export function createTask(input: CreateTaskInput): Promise<TaskOut> {
   });
 }
 
-export function listTasks(limit = 50): Promise<TaskOut[]> {
-  return request<TaskOut[]>(`/tasks?limit=${limit}`);
+export function listTasks(limit = 50, status = ''): Promise<TaskOut[]> {
+  return request<TaskOut[]>(`/tasks?limit=${limit}&status=${encodeURIComponent(status)}`);
 }
 
 export function getTask(taskId: string): Promise<TaskOut> {
@@ -316,3 +328,17 @@ export function subscribeTaskEvents(onEvent: (event: TaskEvent) => void): () => 
     },
   });
 }
+
+export const readLogs = (target: string, lines: number) =>
+  invokeTauri<string>('read_logs', { target, lines });
+
+export const initConfig = (overwrite: boolean) =>
+  invokeTauri<string>('init_config', { overwrite });
+
+export const sourceTool = (path: string, action: string, name: string) =>
+  invokeTauri<string>('source_tool', { path, action, name });
+
+export const listTaskItems = (id: string) =>
+  request<{ title: string | null; status: string; attempts: number; error_message: string | null }[]>(
+    `/tasks/${encodeURIComponent(id)}/items`,
+  );

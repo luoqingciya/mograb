@@ -23,23 +23,17 @@ pub struct LogsArgs {
 }
 
 pub async fn run(args: LogsArgs) -> Result<(), CliExit> {
-    let filename = match args.target.as_str() {
-        "app" => "mograb.log",
-        "task" => "task.log",
-        "source" => "source.log",
-        other => {
-            return Err(fail_msg(
+    let paths = get_paths(None);
+    let log_path =
+        mograb_core::logging::log_path(&paths.logs_dir, &args.target).ok_or_else(|| {
+            fail_msg(
                 "USAGE_ERROR",
-                &format!("未知日志目标: {other}（可选 app / task / source）"),
+                &format!("未知日志目标: {}（可选 app / task / source）", args.target),
                 Map::new(),
                 EXIT_USAGE,
                 false,
-            ));
-        }
-    };
-
-    let paths = get_paths(None);
-    let log_path = paths.logs_dir.join(filename);
+            )
+        })?;
     if !log_path.is_file() {
         println!("暂无日志文件: {}", log_path.display());
         return Ok(());

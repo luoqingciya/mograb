@@ -11,6 +11,8 @@ import {
 } from '../../shared/types.js';
 import {
   ApiError,
+  getTask,
+  listTaskItems,
   cancelTask,
   listExports,
   listTasks,
@@ -19,7 +21,7 @@ import {
   retryTask,
   subscribeTaskEvents,
 } from '../api.js';
-import { el, replace } from '../dom.js';
+import { el, limitSelect, replace } from '../dom.js';
 import type { View } from './view.js';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -36,6 +38,15 @@ export interface TasksViewDeps {
 }
 
 export function createTasksView(deps: TasksViewDeps): View {
+  const limit = limitSelect(100, 200);
+  const exact = el('select', { class: 'input compact', 'aria-label': '任务状态' },
+    el('option', { value: '' }, '所有状态'),
+    ...Object.entries(TASK_STATUS_LABEL).map(([value, label]) => el('option', { value }, label)));
+  let generation = 0;
+  limit.onchange = exact.onchange = () => {
+    currentFilter = 'all';
+    void refresh();
+  };
   const filterRow = el('div', { class: 'chip-row' });
   const list = el('div', { class: 'task-list' });
   const exportList = el('div', { class: 'task-list' });
@@ -46,6 +57,14 @@ export function createTasksView(deps: TasksViewDeps): View {
   let disposed = false;
 
   const unsubscribe = subscribeTaskEvents((event) => {
+    if (isTerminal(event.status) && (event.type === 'download_book' || event.type === 'export_book')) {
+      void refreshExports();
+    }
+    if (exact.value && event.status !== exact.value) {
+      tasks.delete(event.task_id);
+      render();
+      return;
+    }
     const existing = tasks.get(event.task_id);
     if (existing === undefined) {
       void refresh();
@@ -60,9 +79,6 @@ export function createTasksView(deps: TasksViewDeps): View {
       error_code: event.error_code,
       error_message: event.error_message,
     });
-    if (event.type === 'export_book' && isTerminal(event.status)) {
-      void refreshExports();
-    }
     render();
   });
 
@@ -71,12 +87,13 @@ export function createTasksView(deps: TasksViewDeps): View {
   }
 
   async function refresh(): Promise<void> {
+    const id = ++generation;
     try {
       const [loadedTasks, loadedExports] = await Promise.all([
-        listTasks(100),
+        listTasks(Number(limit.value), exact.value),
         listExports(20),
       ]);
-      if (disposed) return;
+      if (disposed || generation !== id) return;
       tasks.clear();
       for (const task of loadedTasks) {
         tasks.set(task.id, task);
@@ -84,7 +101,7 @@ export function createTasksView(deps: TasksViewDeps): View {
       exports = loadedExports;
       render();
     } catch (error) {
-      if (disposed) return;
+      if (disposed || generation !== id) return;
       replace(status, el('span', { class: 'error' }, formatError(error)));
     }
   }
@@ -106,7 +123,8 @@ export function createTasksView(deps: TasksViewDeps): View {
   ): Promise<void> {
     try {
       const updated = await action();
-      tasks.set(updated.id, updated);
+      if (exact.value && exact.value !== updated.status) tasks.delete(updated.id);
+      else tasks.set(updated.id, updated);
       render();
       deps.onNotify(`${label}成功`);
     } catch (error) {
@@ -123,14 +141,19 @@ export function createTasksView(deps: TasksViewDeps): View {
     ];
     replace(
       filterRow,
+      exact, limit,
       ...defs.map((d) =>
         el(
           'button',
           {
-            class: `chip${currentFilter === d.id ? ' active' : ''}`,
+            class: `chip${!exact.value && currentFilter === d.id ? ' active' : ''}`,
             type: 'button',
             onclick: () => {
               currentFilter = d.id;
+              if (exact.value) {
+                exact.value = '';
+                void refresh();
+              }
               render();
             },
           },
@@ -208,7 +231,32 @@ export function createTasksView(deps: TasksViewDeps): View {
         ? `${task.completed}/${total}${task.failed > 0 ? `，失败 ${task.failed}` : ''}`
         : '等待开始';
 
-    const actions: HTMLElement[] = [];
+    const actions: HTMLElement[] = [el('button', { class: 'btn btn-sm', onclick: async () => {
+      const body = el('div', { class: 'stack' }, '正在读取…');
+      const dialog = el('dialog', { class: 'modal' },
+        el('div', { class: 'detail-header' }, el('h2', {}, '任务详情'),
+          el('button', { class: 'btn btn-sm', onclick: () => dialog.close() }, '关闭')), body);
+      dialog.onclose = () => dialog.remove();
+      element.append(dialog);
+      dialog.showModal();
+      try {
+        const detail = await getTask(task.id);
+        replace(body,
+          el('strong', {}, TYPE_LABEL[detail.type] + ' · ' + TASK_STATUS_LABEL[detail.status]),
+          el('div', {}, '创建时间　' + new Date(detail.created_at).toLocaleString()),
+          el('div', {}, '已完成 ' + detail.completed + ' / ' + detail.total + '　失败 ' + detail.failed),
+          detail.error_message ? el('p', { class: 'error' }, detail.error_message) : null,
+          el('details', {},
+            el('summary', { class: 'drawer-summary' }, '完整任务参数'),
+            el('pre', { class: 'console' }, JSON.stringify(detail, null, 2))));
+        const items = await listTaskItems(task.id);
+        body.append(el('h3', {}, '子任务 · ' + items.length));
+        for (const item of items) {
+          body.append(el('div', {}, [item.title, item.status, item.attempts + ' 次', item.error_message]
+            .filter(Boolean).join(' · ')));
+        }
+      } catch (error) { body.append(el('p', { class: 'error' }, formatError(error))); }
+    } }, '详情')];
     if (task.status === 'running' || task.status === 'pending' || task.status === 'retrying') {
       actions.push(
         el(
@@ -342,6 +390,7 @@ export function createTasksView(deps: TasksViewDeps): View {
     exportList,
   );
 
+  renderFilterChips();
   void refresh();
 
   return {

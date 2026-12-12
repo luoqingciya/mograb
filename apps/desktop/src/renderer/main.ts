@@ -11,8 +11,9 @@ import {
   normalizeThemeMode,
   resolveTheme,
 } from '../shared/theme.js';
-import { ApiError, configure, createTask, listSources } from './api.js';
+import { ApiError, configure, createTask } from './api.js';
 import { el, replace, requireElement } from './dom.js';
+import { createLogsView } from './views/logs.js';
 import { createFindView } from './views/find.js';
 import { createSearchView } from './views/search.js';
 import { createSettingsView } from './views/settings.js';
@@ -33,8 +34,9 @@ const PAGES: Page[] = [
     label: '搜索',
     create: () =>
       createSearchView({
-        onDownload: (item) => void handleDownload(item),
-        onDirectDownload: (sourceId, url) => void handleDirectDownload(sourceId, url),
+        onSources: () => switchTo('sources'),
+        onDownload: (item, params) => void handleDownload(item, params),
+        onDirectDownload: (sourceId, url, params) => void handleDirectDownload(sourceId, url, params),
       }),
   },
   {
@@ -65,6 +67,9 @@ const PAGES: Page[] = [
     id: 'sources',
     label: '书源',
     create: () => createSourcesView({ onNotify: notify }),
+  },
+  {
+    id: 'logs', label: '日志', create: createLogsView,
   },
   {
     id: 'settings',
@@ -137,8 +142,10 @@ function switchTo(pageId: string, arg?: unknown): void {
 
   const content = requireElement<HTMLElement>('#content');
   replace(content, current.element);
+  content.scrollTop = 0;
 
   for (const button of document.querySelectorAll<HTMLButtonElement>('.nav-item')) {
+    button.setAttribute('aria-current', button.dataset['page'] === pageId ? 'page' : 'false');
     button.classList.toggle('active', button.dataset['page'] === pageId);
   }
 }
@@ -176,11 +183,12 @@ function notify(message: string, kind: 'info' | 'error' = 'info'): void {
   }
 }
 
-async function handleDownload(item: SearchItem): Promise<void> {
+async function handleDownload(item: SearchItem, params: Record<string, unknown>): Promise<void> {
   notify(`正在创建下载任务：${item.title}`);
   try {
     await createTask({
       type: 'download_book',
+      params,
       sourceId: item.source_id,
       url: item.url,
     });
@@ -193,11 +201,12 @@ async function handleDownload(item: SearchItem): Promise<void> {
   }
 }
 
-async function handleDirectDownload(sourceId: string, url: string): Promise<void> {
+async function handleDirectDownload(sourceId: string, url: string, params: Record<string, unknown>): Promise<void> {
   notify(`正在创建直链下载任务：${url}`);
   try {
     await createTask({
       type: 'download_book',
+      params,
       sourceId,
       url,
     });
@@ -208,6 +217,27 @@ async function handleDirectDownload(sourceId: string, url: string): Promise<void
       error instanceof ApiError ? `${error.message}（${error.code}）` : String(error);
     notify(`创建任务失败：${message}`, 'error');
   }
+}
+
+const iconPaths: Record<string, string> = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  shelf: 'M3 4h4v16H3zM10 4h3v16h-3zM16 5l4-1 3 15-4 1z',
+  find: 'M14 20H4V3h15v7M8 7h7M8 11h4M20 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0M19 19l3 3',
+  tasks: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  sources: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  logs: 'M3 4h18v16H3zM7 9l3 3-3 3M13 15h4',
+  settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+};
+
+function navIcon(id: string): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', iconPaths[id] ?? '');
+  svg.append(path);
+  return svg;
 }
 
 function buildSidebar(): void {
@@ -225,7 +255,7 @@ function buildSidebar(): void {
   );
   replace(
     sidebar,
-    el('div', { class: 'brand' }, 'MoGrab'),
+    el('div', { class: 'brand' }, el('span', { 'aria-hidden': 'true' }, '墨'), 'MoGrab'),
     ...PAGES.map((page) =>
       el(
         'button',
@@ -235,23 +265,11 @@ function buildSidebar(): void {
           'data-page': page.id,
           onclick: () => switchTo(page.id),
         },
-        page.label,
+        navIcon(page.id), page.label,
       ),
     ),
     el('div', { class: 'sidebar-footer' }, themeBtn),
   );
-}
-
-async function checkSources(): Promise<void> {
-  try {
-    const sources = await listSources();
-    const usable = sources.filter((source) => source.enabled);
-    if (usable.length === 0) {
-      notify('还没有可用的书源，请在「书源」页粘贴 YAML 或选择本地文件安装。', 'error');
-    }
-  } catch (error) {
-    console.warn('[main] 读取书源失败', error);
-  }
 }
 
 async function waitForBackend(): Promise<BackendInfo> {
@@ -280,7 +298,6 @@ async function bootstrap(): Promise<void> {
   }
 
   switchTo('search');
-  await checkSources();
 }
 
 void bootstrap();

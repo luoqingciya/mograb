@@ -164,7 +164,7 @@ impl TaskHandler for DownloadHandler {
         let report = self
             .shared
             .scheduler
-            .run(&book_id, Some(progress_hook), Some(cancel), None)
+            .run(&book_id, Some(progress_hook), Some(cancel.clone()), None)
             .await?;
 
         task.total = report.plan.total as i64;
@@ -187,6 +187,17 @@ impl TaskHandler for DownloadHandler {
                 format!("所有章节都下载失败：{}", first.message),
                 json!({"code": first.code, "failed": report.failed}),
             ));
+        }
+
+        if task.task_type == TaskType::DownloadBook
+            && task.params.get("auto_export").and_then(Value::as_bool) == Some(true)
+            && !cancel.is_cancelled()
+        {
+            ExportHandler {
+                shared: Arc::clone(&self.shared),
+            }
+            .handle(task, cancel)
+            .await?;
         }
 
         Ok(())
@@ -269,8 +280,10 @@ impl TaskHandler for ExportHandler {
                     "path".to_string(),
                     Value::String(result.path.display().to_string()),
                 );
-                task.total = 1;
-                task.completed = 1;
+                if task.task_type == TaskType::ExportBook {
+                    task.total = 1;
+                    task.completed = 1;
+                }
                 Ok(())
             }
             Err(err) => {
@@ -648,6 +661,10 @@ mod tests {
 
         let mut params = Map::new();
         params.insert("url".into(), Value::String(hits[0].url.clone()));
+        let target = dir.path().join("download.txt");
+        params.insert("auto_export".into(), Value::Bool(true));
+        params.insert("format".into(), Value::String("txt".into()));
+        params.insert("target".into(), Value::String(target.display().to_string()));
         let task = app
             .run_task(
                 TaskType::DownloadBook,
@@ -660,6 +677,9 @@ mod tests {
             .unwrap();
         assert_eq!(task.status, TaskStatus::Success);
         assert_eq!(task.completed, 3);
+        assert_eq!(task.total, 3);
+        assert!(target.is_file());
+        assert!(task.params.contains_key("export_id"));
         let book_id = task.book_id.unwrap();
 
         let mut exp_params = Map::new();

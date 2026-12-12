@@ -237,3 +237,18 @@ pub async fn retry_task(
     let task = state.app.task_manager.retry(&task_id).await?;
     Ok(Json(to_out(task)))
 }
+
+#[utoipa::path(
+    get, path = "/api/v1/tasks/{task_id}/items", tag = "tasks",
+    summary = "列出子任务",
+    params(("task_id" = String, Path, description = "任务 ID")),
+    responses((status = 200, body = Vec<Value>)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn list_items(
+    Path(task_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<mograb_core::domain::task::TaskItem>>, ApiError> {
+    state.app.task_manager.get(&task_id).await?;
+    Ok(Json(state.app.task_manager.list_items(&task_id).await?))
+}

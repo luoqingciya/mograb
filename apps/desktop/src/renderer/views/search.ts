@@ -4,15 +4,18 @@
 
 import type { SearchItem, SourceOut } from '../../shared/types.js';
 import { ApiError, listSources, search } from '../api.js';
-import { el, replace } from '../dom.js';
+import { el, exportOptions, limitSelect, replace } from '../dom.js';
 import type { View } from './view.js';
 
 export interface SearchViewDeps {
-  onDownload(item: SearchItem): void;
-  onDirectDownload(sourceId: string, url: string): void;
+  onSources(): void;
+  onDownload(item: SearchItem, params: Record<string, unknown>): void;
+  onDirectDownload(sourceId: string, url: string, params: Record<string, unknown>): void;
 }
 
 export function createSearchView(deps: SearchViewDeps): View {
+  const limit = limitSelect(20, 100);
+  const options = exportOptions(true);
   const input = el('input', {
     class: 'input',
     type: 'search',
@@ -20,6 +23,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     autofocus: true,
   });
   const submit = el('button', { class: 'btn primary', type: 'submit' }, '搜索');
+  submit.disabled = true;
   const filterRow = el('div', { class: 'chip-row' });
   const status = el('div', { class: 'status' });
   const results = el('div', { class: 'results' });
@@ -31,6 +35,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     placeholder: '粘贴书籍详情页 URL，如 https://example.com/book/1001',
   });
   const urlSubmit = el('button', { class: 'btn', type: 'submit' }, '直链下载');
+  urlSubmit.disabled = true;
   const urlForm = el('form', { class: 'inline-form' }, urlSourceSelect, urlInput, urlSubmit);
   const urlPanel = el(
     'details',
@@ -42,7 +47,7 @@ export function createSearchView(deps: SearchViewDeps): View {
   let searchableSources: SourceOut[] = [];
   const selectedSources = new Set<string>();
 
-  const form = el('form', { class: 'search-bar' }, input, submit);
+  const form = el('form', { class: 'search-bar' }, input, limit, submit);
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -56,7 +61,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     if (!sid || !rawUrl) {
       return;
     }
-    deps.onDirectDownload(sid, rawUrl);
+    deps.onDirectDownload(sid, rawUrl, options.params());
   });
 
   async function loadAvailableSources(): Promise<void> {
@@ -64,6 +69,7 @@ export function createSearchView(deps: SearchViewDeps): View {
       const all = await listSources();
       const enabled = all.filter((s) => s.enabled);
       searchableSources = enabled.filter((s) => s.capabilities.includes('search'));
+      submit.disabled = !searchableSources.length;
       renderSourceChips();
 
       replace(
@@ -73,14 +79,16 @@ export function createSearchView(deps: SearchViewDeps): View {
           : [el('option', { value: '' }, '暂无可用书源')]),
       );
       urlSubmit.disabled = enabled.length === 0;
-    } catch {
-      // checkSources 已统一在全局通知错误
+    } catch (error) {
+      renderError(error);
     }
   }
 
   function renderSourceChips(): void {
     if (searchableSources.length === 0) {
-      replace(filterRow);
+      replace(filterRow, el('div', { class: 'setup-row' },
+        '暂无支持搜索的已启用书源',
+        el('button', { class: 'btn btn-sm', onclick: deps.onSources }, '管理书源')));
       return;
     }
 
@@ -122,22 +130,22 @@ export function createSearchView(deps: SearchViewDeps): View {
 
   async function runSearch(): Promise<void> {
     const keyword = input.value.trim();
-    if (!keyword) {
+    if (!keyword || submit.disabled) {
       return;
     }
 
-    submit.disabled = true;
+    submit.disabled = limit.disabled = true;
     replace(status, el('span', { class: 'muted' }, '搜索中…'));
     replace(results);
 
     try {
       const filterIds = [...selectedSources];
-      const response = await search(keyword, filterIds, 20);
-      renderResults(response.items, response.errors);
+      const response = await search(keyword, filterIds, Number(limit.value));
+      renderResults(response.items.slice(0, Number(limit.value)), response.errors);
     } catch (error) {
       renderError(error);
     } finally {
-      submit.disabled = false;
+      submit.disabled = limit.disabled = false;
     }
   }
 
@@ -167,7 +175,7 @@ export function createSearchView(deps: SearchViewDeps): View {
       {
         class: 'btn primary',
         type: 'button',
-        onclick: () => deps.onDownload(item),
+        onclick: () => deps.onDownload(item, options.params()),
       },
       '下载',
     );
@@ -198,9 +206,9 @@ export function createSearchView(deps: SearchViewDeps): View {
     'section',
     { class: 'view' },
     el('h1', {}, '搜索'),
-    el('p', { class: 'hint' }, '并发搜索启用的书源；也可展开下方输入书籍详情页直链下载。'),
-    form,
-    filterRow,
+    el('p', { class: 'hint' }, '输入书名或作者，选择一个或多个书源。下载选项同时适用于搜索结果和直链。'),
+    el('div', { class: 'search-panel' }, form, filterRow,
+      el('div', { class: 'toolbar download-options' }, options.format, options.output)),
     urlPanel,
     status,
     results,
