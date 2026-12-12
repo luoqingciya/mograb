@@ -9,7 +9,8 @@ import { tick } from '../dist/renderer/follow.js';
 beforeEach(() => {
   const store = new Map();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: k => store.get(k), setItem: (k, v) => store.set(k, v),
+    getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v),
+    key: i => [...store.keys()][i], get length() { return store.size; },
   } });
   globalThis.window = new EventTarget();
   configure('http://localhost/api/v1', 'test');
@@ -100,4 +101,26 @@ test('重启后从本地任务 ID 恢复跟踪，终态通知只发送一次', a
   assert.equal(messages.length, 1);
   assert.match(messages[0], /示例.*下载 1 章/);
   assert.equal(entry('a').task, undefined);
+});
+
+test('迁移阅读位置、书签和排版，不跟踪备份前的排队任务', async () => {
+  const { savePosition, position, syncLibrary } = await import('../dist/renderer/library.js');
+  window.clearTimeout = clearTimeout;
+  window.setTimeout = setTimeout;
+  changeBooks(['b'], { minutes: 60, bookmarks: ['c'], task: 'stale' });
+  savePosition('b', { chapter: 'c', offset: 501 });
+  saveReader({ size: 18, theme: 'paper', spacing: 1.9 });
+  let state = null;
+  const store = async value => {
+    if (value !== undefined) state = value;
+    return state;
+  };
+  await syncLibrary(store);
+  openLibrary('restored', assert.fail);
+  await syncLibrary(store);
+  assert.deepEqual(position('b'), { chapter: 'c', offset: 501 });
+  assert.deepEqual(entry('b').bookmarks, ['c']);
+  assert.equal(entry('b').minutes, 60);
+  assert.equal(entry('b').task, undefined);
+  assert.equal(readerPrefs().theme, 'paper');
 });

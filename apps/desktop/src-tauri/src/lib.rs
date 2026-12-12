@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MoGrab Desktop (Tauri v2) 宿主入口 —— 进程内拉起并管理 `mograb-api`。
 
+mod library;
 use mograb_api::AppState;
 use mograb_core::config::{AppSettings, ensure_token, get_paths, is_frozen, load_settings};
 use mograb_core::network::HttpCache;
@@ -113,6 +114,11 @@ fn find_repo_root(start: &Path) -> Option<PathBuf> {
 }
 
 fn resolve_data_dir() -> PathBuf {
+    static CURRENT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    CURRENT.get_or_init(library::active_dir).clone()
+}
+
+fn default_data_dir() -> PathBuf {
     if let Ok(override_dir) = std::env::var("MOGRAB_HOME")
         && !override_dir.trim().is_empty()
     {
@@ -537,6 +543,12 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(runtime)
         .invoke_handler(tauri::generate_handler![
+            library::library_state,
+            library::cleaning_rules,
+            library::preview_cleaning,
+            library::create_backup,
+            library::restore_backup,
+            library::reset_library,
             backend_wait,
             get_app_info,
             save_settings,

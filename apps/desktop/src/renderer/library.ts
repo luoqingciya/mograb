@@ -18,6 +18,7 @@ export interface Reader { size: number; spacing: number; theme: string }
 let prefix = '';
 let report: (error: string) => void = console.warn;
 export function openLibrary(directory: string, onError: typeof report) {
+  mirror = undefined;
   prefix = 'mograb.library.v1:' + encodeURIComponent(directory) + ':';
   report = onError;
 }
@@ -37,6 +38,12 @@ function write(key: string, data: unknown) {
   try {
     if (!prefix) throw new Error();
     localStorage.setItem(prefix + key, JSON.stringify(data));
+    if (mirror) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void flushLibrary().catch(error => report('阅读偏好同步失败：' + String(error)));
+      }, 250);
+    }
     return true;
   } catch {
     report('本地偏好保存失败，请检查存储空间。');
@@ -107,4 +114,51 @@ export function organize(books: BookOut[], data: Map<string, Entry>, filter: str
     if (order === 'added') return b.created_at.localeCompare(a.created_at);
     return b.updated_at.localeCompare(a.updated_at);
   });
+}
+
+export interface Position { chapter: string; offset: number }
+export const position = (id: string) => read<Position | null>('position:' + id, null);
+export const savePosition = (id: string, value: Position) => write('position:' + id, value);
+
+let mirror: ((value: string) => Promise<unknown>) | undefined;
+let pending: Promise<unknown> = Promise.resolve();
+let timer: number | undefined;
+const portable = (key: string) =>
+  key === 'books' || key === 'reader' || key.startsWith('quality:') || key.startsWith('position:');
+
+export async function syncLibrary(store: (value?: string) => Promise<string | null>) {
+  const raw = await store();
+  if (raw && localStorage.getItem(prefix + 'initialized') === null) {
+    const snapshot = JSON.parse(raw) as Record<string, string>;
+    for (const [key, value] of Object.entries(snapshot)) {
+      if (!portable(key) || typeof value !== 'string' || localStorage.getItem(prefix + key) !== null) continue;
+      const decoded = JSON.parse(value);
+      if (key === 'books') {
+        // The backup does not include tasks. Never poll a task from another library.
+        for (const [, info] of decoded as [string, Entry][]) {
+          if (info.task) { delete info.task; info.checked = 0; info.result = '等待检查'; }
+        }
+      }
+      localStorage.setItem(prefix + key, JSON.stringify(decoded));
+    }
+  }
+  localStorage.setItem(prefix + 'initialized', '1');
+  mirror = store;
+  await flushLibrary();
+}
+
+export async function flushLibrary() {
+  window.clearTimeout(timer);
+  const save = mirror;
+  if (!save) throw new Error('阅读偏好尚未同步，无法创建完整备份。');
+  const snapshot: Record<string, string> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(prefix) && portable(key.slice(prefix.length))) {
+      snapshot[key.slice(prefix.length)] = localStorage.getItem(key)!;
+    }
+  }
+  const serialized = JSON.stringify(snapshot);
+  pending = pending.catch(() => {}).then(() => save(serialized));
+  await pending;
 }

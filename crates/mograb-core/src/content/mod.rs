@@ -4,6 +4,7 @@
 pub mod cleaner;
 pub mod normalizer;
 pub mod pipeline;
+pub mod rules;
 
 pub use cleaner::clean_text;
 pub use normalizer::{count_words, normalize_text, split_paragraphs};

@@ -907,3 +907,13 @@ fieldset.stack .inline-form { margin-bottom: 0; }
 .reader-body[data-theme='night'] { background: #141821; color: #d9deea; }
 .reader-body[data-theme='paper'] { background: #f6edd6; color: #44351e; }
 .reader-body[data-theme='green'] { background: #dcebdd; color: #233c30; }
+
+.maintenance .detail-actions { flex-wrap: wrap; }
+.maintenance .card-meta, .maintenance [role='status'] {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.maintenance textarea { resize: vertical; flex: auto; }
+.maintenance .console { max-height: 240px; }
+.resume { margin-bottom: 12px; max-width: 100%; white-space: normal; }

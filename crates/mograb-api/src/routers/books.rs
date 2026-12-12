@@ -201,12 +201,16 @@ pub async fn get_chapter(
     State(state): State<AppState>,
 ) -> Result<Json<ChapterDetailOut>, ApiError> {
     let ch = state.app.chapters.get(&chapter_id).await?;
-    let Some(ch) = ch.filter(|c| c.book_id == book_id) else {
+    let Some(mut ch) = ch.filter(|c| c.book_id == book_id) else {
         return Err(ApiError(MoGrabError::entity_not_found(
             format!("章节不存在: {chapter_id}"),
             json!({"book_id": book_id, "chapter_id": chapter_id}),
         )));
     };
+    mograb_core::content::rules::Rules::load(state.app.preferences.as_ref())
+        .await?
+        .compile()?
+        .chapter(&mut ch)?;
     let has_content = ch.content.as_ref().is_some_and(|s| !s.is_empty());
     Ok(Json(ChapterDetailOut {
         id: ch.id,

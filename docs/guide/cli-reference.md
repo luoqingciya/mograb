@@ -204,3 +204,37 @@ mog completion <bash|zsh|fish|powershell|elvish>
 ```bash
 source <(mog completion zsh)
 ```
+
+### `mog backup` — 备份与恢复
+
+```bash
+mog backup create -o ./library.mgbak --json
+mog backup restore ./library.mgbak --dir ./restored --json
+MOGRAB_HOME="$PWD/restored" mog book
+```
+
+省略 `-o` 时在当前目录生成带时间戳的文件。省略 `--dir` 时使用备份文件旁的同名 `.restored` 目录。创建和恢复均拒绝覆盖已有目标。恢复后用 `MOGRAB_HOME` 指向新目录，原书库仍可使用。
+
+备份包含书籍、章节、书源、已下载的封面、配置文件和数据库偏好（含已同步的桌面阅读进度、书签和清洗规则）。不包含 API 令牌、导出成品、任务、缓存和日志。备份未加密，配置和书源可能包含凭据。请妥善保管并只恢复可信文件。备份时可继续阅读，建议避免同时修改配置或安装书源。
+
+### `mog clean` — 正文清洗
+
+```bash
+mog clean show
+mog clean preview ./chapter.txt --rules ./rules.json
+mog clean set ./rules.json
+mog clean disable
+```
+
+示例 `rules.json` 文件
+
+```json
+{
+  "enabled": true,
+  "remove": ["^广告[：:]", "^关注公众号"],
+  "replace": [["舊稱", "新称"], ["【推广】", ""]],
+  "script": "simplified"
+}
+```
+
+依次移除匹配正则表达式的整行、按顺序做字面替换、转换繁简。字形可选 `original`、`simplified` 或 `traditional`。预览只读取 UTF-8 文件，省略 `--rules` 时使用当前规则。保存后对同一数据目录的章节阅读和 TXT、Markdown、EPUB 导出生效。全文检索仍基于原文。若清洗会清空整章，阅读或导出会报错，调整规则或执行 `mog clean disable` 即可恢复。
