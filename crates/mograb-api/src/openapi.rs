@@ -55,6 +55,7 @@ impl Modify for SecurityAddon {
         tasks::create_task,
         tasks::list_tasks,
         tasks::get_task,
+        tasks::list_items,
         tasks::pause_task,
         tasks::resume_task,
         tasks::cancel_task,

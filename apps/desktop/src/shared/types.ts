@@ -18,6 +18,7 @@ export interface SourceOut {
 }
 
 export interface SourceDetail extends SourceOut {
+  rules?: string;
   permissions: {
     network?: string[];
     cookies?: boolean;

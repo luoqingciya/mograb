@@ -160,6 +160,7 @@ pub fn create_router(state: AppState) -> Router {
             post(routers::tasks::create_task).get(routers::tasks::list_tasks),
         )
         .route("/tasks/{task_id}", get(routers::tasks::get_task))
+        .route("/tasks/{task_id}/items", get(routers::tasks::list_items))
         .route("/tasks/{task_id}/pause", post(routers::tasks::pause_task))
         .route("/tasks/{task_id}/resume", post(routers::tasks::resume_task))
         .route("/tasks/{task_id}/cancel", post(routers::tasks::cancel_task))
@@ -302,7 +303,7 @@ mod tests {
             .unwrap();
         assert_eq!(ok_resp.status(), StatusCode::OK);
 
-        // /openapi.json 包含 24 条路径
+        // /openapi.json 包含 25 条路径
         let openapi_resp = app
             .clone()
             .oneshot(Request::get("/openapi.json").body(Body::empty()).unwrap())
@@ -314,7 +315,7 @@ mod tests {
             .unwrap();
         let oapi: serde_json::Value = serde_json::from_slice(&oapi_bytes).unwrap();
         let paths_count = oapi["paths"].as_object().unwrap().len();
-        assert_eq!(paths_count, 24);
+        assert_eq!(paths_count, 25);
 
         // 安装、查看、启用/禁用、卸载书源
         let yaml = include_str!("../../../tests/fixtures/example-source/source.yaml");
@@ -474,6 +475,18 @@ mod tests {
             .unwrap();
         let created_task: serde_json::Value = serde_json::from_slice(&created_bytes).unwrap();
         let task_id = created_task["id"].as_str().unwrap().to_string();
+
+        let items = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/v1/tasks/{task_id}/items"))
+                    .header(header::AUTHORIZATION, &auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(items.status(), StatusCode::OK);
 
         let listed = app
             .clone()

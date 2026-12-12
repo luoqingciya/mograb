@@ -55,3 +55,39 @@ export function requireElement<T extends HTMLElement>(selector: string): T {
   }
   return found;
 }
+
+export function limitSelect(initial: number, max: number): HTMLSelectElement {
+  return el('select', { class: 'input compact', 'aria-label': '返回数量上限' },
+    ...[10, 20, 50, 100, 200, 500, 1000].filter(n => n <= max).map(n =>
+      el('option', { value: n, selected: n === initial }, `${n} 条`)));
+}
+
+export function exportOptions(optional: boolean) {
+  const format = el('select', { class: 'input compact', 'aria-label': '导出格式' },
+    optional ? el('option', { value: '' }, '仅下载') : null,
+    ...['epub', 'txt', 'markdown'].map(value =>
+      el('option', { value }, (optional ? '下载并导出 ' : '') + value.toUpperCase())));
+  const output = el('input', { class: 'input', placeholder: '输出文件路径（留空使用默认路径）',
+    'aria-label': '输出文件路径', disabled: optional });
+  format.onchange = () => { output.disabled = !format.value; };
+  const params = () => format.value
+    ? { auto_export: true, format: format.value, target: output.value.trim() || null }
+    : {};
+  return { format, output, params };
+}
+
+export function confirmAction(message: string, action: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const dialog = el('dialog', { class: 'modal' },
+      el('p', {}, message),
+      el('form', { method: 'dialog', class: 'detail-actions' },
+        el('button', { class: 'btn', value: 'cancel' }, '取消'),
+        el('button', { class: 'btn danger', value: 'confirm' }, action)));
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'confirm');
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}

@@ -4,8 +4,8 @@
 
 import type { AppInfoOut, SettingsPatchInput } from '../../shared/types.js';
 import { formatBytes } from '../../shared/types.js';
-import { ApiError, clearHttpCache, getAppInfo, saveSettings } from '../api.js';
-import { el, replace } from '../dom.js';
+import { ApiError, copyApiToken, getBaseUrl, initConfig, clearHttpCache, getAppInfo, saveSettings } from '../api.js';
+import { confirmAction, el, replace } from '../dom.js';
 import type { View } from './view.js';
 
 export interface SettingsViewDeps {
@@ -227,12 +227,31 @@ export function createSettingsView(deps: SettingsViewDeps): View {
       { class: 'panel-box' },
       el('div', { class: 'card-title' }, `MoGrab Desktop v${info.version}`),
       pathRow('运行模式', info.inProcess ? '进程内嵌入 Axum API' : '复用外部本地服务 (127.0.0.1:48721)'),
+      pathRow('API 地址', getBaseUrl()),
       pathRow('数据目录', info.dataDir),
       pathRow('配置文件', info.configFile),
       pathRow('数据库', info.database),
       pathRow('导出目录', info.exportsDir),
       pathRow('书源目录', info.sourcesDir),
       pathRow('日志目录', info.logsDir),
+      el('details', { class: 'drawer' },
+        el('summary', { class: 'drawer-summary' }, '查看生效配置（可能包含敏感信息）'),
+        el('pre', { class: 'console' }, JSON.stringify(s, null, 2))),
+      el('button', { class: 'btn btn-sm', onclick: async () => {
+        if (!await confirmAction('令牌可用于操作本地服务，请勿分享给他人。', '复制令牌')) return;
+        try {
+          await copyApiToken();
+          deps.onNotify('API 令牌已复制到剪贴板');
+        } catch (error) { deps.onNotify(formatError(error), 'error'); }
+      } }, '复制 API 令牌'),
+      el('button', { class: 'btn btn-sm', onclick: async () => {
+        if (!await confirmAction('生成默认配置将覆盖现有 config.toml，重启后生效。', '覆盖配置')) return;
+        try {
+          const path = await initConfig(true);
+          deps.onNotify('已写入默认配置：' + path);
+          await load();
+        } catch (error) { deps.onNotify(formatError(error), 'error'); }
+      } }, '生成默认配置'),
     );
 
     const cacheCard = el(

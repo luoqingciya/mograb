@@ -37,6 +37,7 @@ pub struct SourceOut {
 pub struct SourceDetail {
     #[serde(flatten)]
     pub base: SourceOut,
+    pub rules: String,
     pub permissions: Value,
     pub path: String,
 }
@@ -216,6 +217,7 @@ pub async fn get_source(
     let permissions = serde_json::to_value(&entry.spec.permissions).unwrap_or(json!({}));
     Ok(Json(SourceDetail {
         base: to_out(&entry),
+        rules: mograb_core::source::dump_source_yaml(&entry.spec)?,
         permissions,
         path: state
             .app
