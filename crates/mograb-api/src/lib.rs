@@ -346,6 +346,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn doctor_only_reports_latency_for_live_checks() {
+        let (_dir, state, app) = test_app(true).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let site = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+            axum::serve(listener, site).await.unwrap();
+        });
+        let yaml = include_str!("../../../tests/fixtures/example-source/source.yaml")
+            .replace("https://example.com", &format!("http://{addr}"))
+            .replace("- example.com", "- 127.0.0.1");
+        let spec = mograb_core::source::load_source_str(&yaml, "mock").unwrap();
+        state.app.sources.save(&spec).await.unwrap();
+        for live in [false, true] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/v1/sources/example/doctor?live={live}"))
+                        .header(header::AUTHORIZATION, format!("Bearer {}", state.token))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(data["probe_ms"].is_u64(), live);
+            assert_eq!(data["health"], "healthy");
+        }
+        server.abort();
+        state.app.aclose().await;
+    }
+
+    #[tokio::test]
     async fn test_sse_task_event_stream() {
         let (_dir, state, app) = test_app(true).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

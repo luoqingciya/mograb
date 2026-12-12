@@ -11,7 +11,9 @@ import {
   normalizeThemeMode,
   resolveTheme,
 } from '../shared/theme.js';
-import { ApiError, configure, createTask } from './api.js';
+import { openLibrary } from './library.js';
+import { startFollow } from './follow.js';
+import { ApiError, configure, createTask, getAppInfo } from './api.js';
 import { el, replace, requireElement } from './dom.js';
 import { createLogsView } from './views/logs.js';
 import { createFindView } from './views/find.js';
@@ -32,8 +34,9 @@ const PAGES: Page[] = [
   {
     id: 'search',
     label: '搜索',
-    create: () =>
+    create: (arg) =>
       createSearchView({
+        alternate: arg as { title: string; source: string } | undefined,
         onSources: () => switchTo('sources'),
         onDownload: (item, params) => void handleDownload(item, params),
         onDirectDownload: (sourceId, url, params) => void handleDirectDownload(sourceId, url, params),
@@ -46,6 +49,7 @@ const PAGES: Page[] = [
       createShelfView({
         initial: arg as ShelfInitialTarget | undefined,
         onNotify: notify,
+        onAlternate: (title, source) => switchTo('search', { title, source }),
         onGoToTasks: () => switchTo('tasks'),
       }),
   },
@@ -297,6 +301,13 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  try {
+    const info = await getAppInfo();
+    openLibrary(info.dataDir, message => notify(message, 'error'));
+    startFollow(notify);
+  } catch (error) {
+    notify('无法加载本地书架偏好：' + String(error), 'error');
+  }
   switchTo('search');
 }
 
