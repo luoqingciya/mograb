@@ -29,6 +29,8 @@ pub struct SourceOut {
     pub capabilities: Vec<String>,
     pub enabled: bool,
     pub health: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_ms: Option<u64>,
     pub installed_version: String,
     pub previous_version: Option<String>,
 }
@@ -95,6 +97,7 @@ fn to_out(entry: &InstalledSource) -> SourceOut {
             .collect(),
         enabled: entry.enabled,
         health: entry.health.as_str().to_string(),
+        probe_ms: None,
         installed_version: entry.installed_version.clone(),
         previous_version: entry.previous_version.clone(),
     }
@@ -323,11 +326,13 @@ pub async fn doctor_source(
         problems.push("lint 未通过");
     }
 
+    let mut probe_ms = None;
     if query.live
         && let Some(ref homepage) = entry.spec.homepage
     {
         let headers = BTreeMap::new();
         let cookies = BTreeMap::new();
+        let start = std::time::Instant::now();
         let res = state
             .app
             .http
@@ -349,6 +354,7 @@ pub async fn doctor_source(
                 max_retries: None,
             })
             .await;
+        probe_ms = Some(start.elapsed().as_millis() as u64);
         if res.is_err() {
             problems.push("主页不可达");
         }
@@ -369,5 +375,7 @@ pub async fn doctor_source(
         .get(&source_id)
         .await?
         .ok_or_else(|| not_found(&source_id))?;
-    Ok(Json(to_out(&updated)))
+    let mut out = to_out(&updated);
+    out.probe_ms = probe_ms;
+    Ok(Json(out))
 }

@@ -884,3 +884,26 @@ fieldset.stack .inline-form { margin-bottom: 0; }
   .card-row .card-actions { max-width: 100%; }
   .brand { padding-inline: 6px; }
 }
+
+.library-tools, .bulk, .reader-header, .reader-controls, .edition-row { flex-wrap: wrap; }
+.library-tools { margin-top: 16px; }
+.library-tools .input[type='search'] { min-width: 180px; }
+.library-tools select { max-width: 180px; }
+.bulk { min-height: 34px; }
+.bulk label, .book-card input { cursor: pointer; }
+.book-card .card-main, .card-sub, .badge { overflow-wrap: anywhere; }
+.book-card .card-actions { align-items: center; }
+.btn[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.edition-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.edition-row .edition { max-width: 100%; font-size: 13px; padding: 6px 10px; }
+.reader-header { row-gap: 12px; }
+.reader-controls .compact { font-size: 13px; padding: 5px 8px; }
+.reader-body { margin-inline: auto; overflow-wrap: anywhere; }
+.reader-body[data-theme='light'] { background: #fff; color: #212537; }
+.reader-body[data-theme='night'] { background: #141821; color: #d9deea; }
+.reader-body[data-theme='paper'] { background: #f6edd6; color: #44351e; }
+.reader-body[data-theme='green'] { background: #dcebdd; color: #233c30; }

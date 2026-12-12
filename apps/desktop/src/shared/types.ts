@@ -3,6 +3,7 @@
 // 与 API 契约及 Tauri IPC 对齐的类型定义与纯函数辅助。
 
 export interface SourceOut {
+  probe_ms?: number;
   id: string;
   name: string;
   version: string;

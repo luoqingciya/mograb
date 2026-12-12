@@ -18,6 +18,7 @@ import {
   rescanSources,
 } from '../api.js';
 import { confirmAction, el, replace } from '../dom.js';
+import { addSample, quality, samples } from '../library.js';
 import type { View } from './view.js';
 
 export interface SourcesViewDeps {
@@ -190,10 +191,16 @@ export function createSourcesView(deps: SourcesViewDeps): View {
     }
   }
 
+  async function check(src: SourceOut) {
+    const updated = await doctorSource(src.id, live.checked);
+    if (updated.probe_ms != null) addSample(src.id, updated.health === 'healthy', updated.probe_ms);
+    return updated;
+  }
+
   async function handleDoctor(src: SourceOut): Promise<void> {
     try {
       deps.onNotify(`正在体检书源：${src.name}…`);
-      const updated = await doctorSource(src.id, live.checked);
+      const updated = await check(src);
       if (disposed) return;
       sources = sources.map((s) => (s.id === updated.id ? updated : s));
       render();
@@ -268,6 +275,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
                 ? 'warn'
                 : '';
 
+        const latest = samples(src.id)[0];
         const detail = detailsMap.get(src.id);
         const isConfirming = confirmDeleteId === src.id;
 
@@ -357,6 +365,8 @@ export function createSourcesView(deps: SourcesViewDeps): View {
                 { class: 'card-meta' },
                 `能力：${src.capabilities.join(', ') || '-'}${src.homepage ? ` · ${src.homepage}` : ''}`,
               ),
+              latest ? el('div', { class: 'card-sub', title: '最近检测 ' + new Date(latest.time).toLocaleString() },
+                '首页检测 · ' + quality(src.id)) : el('div', { class: 'card-sub' }, src.homepage ? '尚无联网样本' : '未声明首页，无法测速'),
               src.description ? el('div', { class: 'card-desc' }, src.description) : null,
             ),
             actions,
@@ -398,7 +408,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
         try {
           for (const src of sources) {
             if (disposed) return;
-            try { await doctorSource(src.id, live.checked); }
+            try { await check(src); }
             catch { failed++; }
           }
           if (!disposed) {
@@ -407,6 +417,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
           }
         } finally { button.disabled = live.disabled = false; }
       } }, '全部体检')),
+    el('p', { class: 'hint' }, '联网体检记录最近 20 次首页检测，显示成功请求的平均耗时和成功率。离线体检不计入。'),
     status,
     listEl,
   );
