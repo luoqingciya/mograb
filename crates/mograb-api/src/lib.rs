@@ -117,6 +117,19 @@ pub fn create_router(state: AppState) -> Router {
         // events 必须在 tasks/{task_id} 之前
         .route("/tasks/events", get(routers::events::all_task_events))
         .route("/tasks/{task_id}/events", get(routers::events::task_events))
+        .route(
+            "/source-dev/validate",
+            post(routers::sources::validate_draft),
+        )
+        .route("/source-dev/debug", post(routers::sources::debug_draft))
+        .route(
+            "/source-dev/documents",
+            post(routers::sources::create_document),
+        )
+        .route(
+            "/source-dev/documents/{source_id}",
+            get(routers::sources::read_document).put(routers::sources::update_document),
+        )
         // sources
         .route(
             "/sources",
@@ -256,6 +269,7 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
+    use mograb_core::network::HttpCache;
     use std::time::Duration;
     use tower::ServiceExt;
 
@@ -311,7 +325,7 @@ mod tests {
             .unwrap();
         assert_eq!(ok_resp.status(), StatusCode::OK);
 
-        // /openapi.json 包含 27 条路径
+        // /openapi.json 包含 31 条路径
         let openapi_resp = app
             .clone()
             .oneshot(Request::get("/openapi.json").body(Body::empty()).unwrap())
@@ -323,7 +337,7 @@ mod tests {
             .unwrap();
         let oapi: serde_json::Value = serde_json::from_slice(&oapi_bytes).unwrap();
         let paths_count = oapi["paths"].as_object().unwrap().len();
-        assert_eq!(paths_count, 27);
+        assert_eq!(paths_count, 31);
 
         // 安装、查看、启用/禁用、卸载书源
         let yaml = include_str!("../../../tests/fixtures/example-source/source.yaml");
@@ -351,6 +365,128 @@ mod tests {
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
         state.app.aclose().await;
+    }
+
+    #[tokio::test]
+    async fn draft_debug_and_document_edits_use_the_current_yaml() {
+        use axum::{http::Method, response::Html, routing::get};
+        const BASE: &str = "/api/v1/source-dev";
+        let (_dir, state, app) = test_app(true).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let origin = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            let site = Router::new()
+                .route(
+                    "/search",
+                    get(|| async {
+                        Html(include_str!(
+                            "../../../tests/fixtures/example-source/fixtures/search.html"
+                        ))
+                    }),
+                )
+                .route(
+                    "/book/1001",
+                    get(|| async {
+                        Html(include_str!(
+                            "../../../tests/fixtures/example-source/fixtures/book.html"
+                        ))
+                    }),
+                )
+                .route(
+                    "/book/1001/chapter/1",
+                    get(|| async {
+                        Html(include_str!(
+                            "../../../tests/fixtures/example-source/fixtures/chapter.html"
+                        ))
+                    }),
+                );
+            axum::serve(listener, site).await.unwrap();
+        });
+        let yaml = include_str!("../../../tests/fixtures/example-source/source.yaml")
+            .replace("https://example.com", &origin)
+            .replace("- example.com", "- 127.0.0.1");
+        let call = |method: Method, path: &'static str, payload: serde_json::Value| {
+            let router = app.clone();
+            let token = state.token.clone();
+            async move {
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(format!("{BASE}{path}"))
+                            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(payload.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let data = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let parsed: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                (status, parsed)
+            }
+        };
+        let (status, invalid) = call(Method::POST, "/validate", json!({"content":"id: ["})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            invalid["details"]["errors"][0]["line"].is_u64(),
+            "{invalid}"
+        );
+        let (status, checked) = call(Method::POST, "/validate", json!({"content":yaml})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(checked["valid"], true);
+
+        let (status, created) = call(Method::POST, "/documents", json!({"content":yaml})).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(created["content"], yaml);
+        let (status, _) = call(Method::POST, "/documents", json!({"content":yaml})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let modified = yaml.replace("name: Example", "name: Draft");
+        for (stage, input, expected) in [
+            ("search", "三体".into(), 3),
+            ("book", format!("{origin}/book/1001"), 1),
+            ("chapters", format!("{origin}/book/1001"), 3),
+        ] {
+            let (status, result) = call(
+                Method::POST,
+                "/debug",
+                json!({"content":modified,"stage":stage,"input":input}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{result}");
+            assert_eq!(result["total"], expected);
+        }
+        let (status, result) = call(Method::POST,"/debug",json!({"content":modified,"stage":"content","input":format!("{origin}/book/1001/chapter/1"),"chapter_index":0})).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert!(result["content"].as_str().unwrap().contains("汪淼"));
+        assert_eq!(state.app.cache.stats().await.unwrap().entries, 0);
+        let (_, original) = call(Method::GET, "/documents/example", json!(null)).await;
+        assert_eq!(original["content"], yaml);
+
+        let (status, newer) = call(
+            Method::PUT,
+            "/documents/example",
+            json!({"content":modified,"revision":created["revision"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{newer}");
+        assert_eq!(newer["content"], modified);
+        assert_ne!(newer["revision"], created["revision"]);
+        let (status, stale) = call(
+            Method::PUT,
+            "/documents/example",
+            json!({"content":yaml,"revision":created["revision"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+        let (_, current) = call(Method::GET, "/documents/example", json!(null)).await;
+        assert_eq!(current["content"], modified);
+        state.app.aclose().await;
+        server.abort();
     }
 
     #[tokio::test]

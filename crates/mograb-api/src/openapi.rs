@@ -36,6 +36,11 @@ impl Modify for SecurityAddon {
     paths(
         health::health,
         sources::list_sources,
+        sources::validate_draft,
+        sources::debug_draft,
+        sources::create_document,
+        sources::read_document,
+        sources::update_document,
         sources::create_source,
         sources::rescan_sources,
         sources::get_source,

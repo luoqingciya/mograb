@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Source 模块入口。
 
+pub mod debug;
 pub mod development;
 pub mod engine;
 pub mod extractor;

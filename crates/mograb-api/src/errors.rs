@@ -16,6 +16,9 @@ impl From<MoGrabError> for ApiError {
 
 pub fn status_for(error: &MoGrabError) -> StatusCode {
     match error {
+        MoGrabError::Other { code, .. } if code == "SOURCE_DOCUMENT_CONFLICT" => {
+            StatusCode::CONFLICT
+        }
         MoGrabError::Auth { .. } => StatusCode::UNAUTHORIZED,
         MoGrabError::EntityNotFound { .. }
         | MoGrabError::SourceNotFound { .. }

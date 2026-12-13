@@ -17,6 +17,12 @@ pub trait SourceRepository: Send + Sync {
     fn source_path(&self, source_id: &str) -> PathBuf;
     async fn get(&self, source_id: &str) -> MoGrabResult<Option<InstalledSource>>;
     async fn save(&self, source: &SourceSpec) -> MoGrabResult<()>;
+    async fn read_document(&self, source_id: &str) -> MoGrabResult<String>;
+    async fn save_document(
+        &self,
+        yaml: &str,
+        expected: Option<(&str, &str)>,
+    ) -> MoGrabResult<String>;
     async fn list_all(&self) -> MoGrabResult<Vec<InstalledSource>>;
     async fn list_enabled(&self) -> MoGrabResult<Vec<InstalledSource>>;
     async fn delete(&self, source_id: &str) -> MoGrabResult<bool>;

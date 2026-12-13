@@ -9,8 +9,9 @@ use std::path::Path;
 
 pub fn load_source_str(yaml_text: &str, origin: &str) -> MoGrabResult<SourceSpec> {
     let mut spec: SourceSpec = serde_yaml_ng::from_str(yaml_text).map_err(|e| {
-        let path = e
-            .location()
+        let location = e.location();
+        let path = location
+            .as_ref()
             .map(|loc| format!("line {}, col {}", loc.line(), loc.column()))
             .unwrap_or_default();
         MoGrabError::source_schema_with(
@@ -19,6 +20,8 @@ pub fn load_source_str(yaml_text: &str, origin: &str) -> MoGrabResult<SourceSpec
                 "origin": origin,
                 "errors": [{
                     "path": path,
+                    "line": location.as_ref().map(|loc| loc.line()),
+                    "column": location.as_ref().map(|loc| loc.column()),
                     "message": e.to_string(),
                     "type": "yaml_or_schema",
                 }]
