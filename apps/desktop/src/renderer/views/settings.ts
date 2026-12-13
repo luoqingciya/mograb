@@ -224,6 +224,13 @@ export function createSettingsView(deps: SettingsViewDeps): View {
       }
     }
 
+    const formCard = el(
+      'section',
+      { class: 'panel-box' },
+      el('h2', { class: 'card-title' }, '核心配置'),
+      form,
+    );
+
     const pathsCard = el(
       'div',
       { class: 'panel-box' },
@@ -239,21 +246,22 @@ export function createSettingsView(deps: SettingsViewDeps): View {
       el('details', { class: 'drawer' },
         el('summary', { class: 'drawer-summary' }, '查看生效配置（可能包含敏感信息）'),
         el('pre', { class: 'console' }, JSON.stringify(s, null, 2))),
-      el('button', { class: 'btn btn-sm', onclick: async () => {
-        if (!await confirmAction('令牌可用于操作本地服务，请勿分享给他人。', '复制令牌')) return;
-        try {
-          await copyApiToken();
-          deps.onNotify('API 令牌已复制到剪贴板');
-        } catch (error) { deps.onNotify(formatError(error), 'error'); }
-      } }, '复制 API 令牌'),
-      el('button', { class: 'btn btn-sm', onclick: async () => {
-        if (!await confirmAction('生成默认配置将覆盖现有 config.toml，重启后生效。', '覆盖配置')) return;
-        try {
-          const path = await initConfig(true);
-          deps.onNotify('已写入默认配置：' + path);
-          await load();
-        } catch (error) { deps.onNotify(formatError(error), 'error'); }
-      } }, '生成默认配置'),
+      el('div', { class: 'toolbar' },
+        el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+          if (!await confirmAction('令牌可用于操作本地服务，请勿分享给他人。', '复制令牌')) return;
+          try {
+            await copyApiToken();
+            deps.onNotify('API 令牌已复制到剪贴板');
+          } catch (error) { deps.onNotify(formatError(error), 'error'); }
+        } }, '复制 API 令牌'),
+        el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+          if (!await confirmAction('生成默认配置将覆盖现有 config.toml，重启后生效。', '覆盖配置')) return;
+          try {
+            const path = await initConfig(true);
+            deps.onNotify('已写入默认配置：' + path);
+            await load();
+          } catch (error) { deps.onNotify(formatError(error), 'error'); }
+        } }, '生成默认配置')),
     );
 
     const cacheCard = el(
@@ -268,13 +276,12 @@ export function createSettingsView(deps: SettingsViewDeps): View {
       root,
       el('h1', {}, '设置与运行环境'),
       el('p', { class: 'hint' }, '修改配置将写入 data/config.toml；敏感网络参数保留在本地。'),
+      formCard,
       backgroundPanel(),
       cleaningPanel(),
       backupPanel(info.dataDir, info.inProcess),
-      pathsCard,
-      el('h2', { class: 'section-title' }, '核心配置'),
-      form,
       cacheCard,
+      pathsCard,
     );
   }
 

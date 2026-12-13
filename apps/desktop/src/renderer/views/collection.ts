@@ -42,21 +42,23 @@ export function collection(open: (id: string) => void, limit: HTMLSelectElement,
   const selected = new Set<string>();
   const bulk = el('div', { class: 'toolbar bulk' });
   const element = el('div', {},
-    el('h1', {}, '书架'),
-    el('div', { class: 'toolbar library-tools' }, search, filter, order, limit,
-      el('button', { class: 'btn', onclick: reload }, '刷新')),
+    el('div', { class: 'detail-header' },
+      el('h1', {}, '书架'),
+      el('button', { class: 'btn btn-sm', type: 'button', onclick: reload }, '刷新')),
+    el('div', { class: 'toolbar library-tools' }, search, filter, order, limit),
     bulk, list);
   let books: BookOut[] = [];
   let visible: BookOut[] = [];
 
   function paintBulk() {
     const all = visible.length > 0 && selected.size === visible.length;
-    replace(bulk, el('label', {}, el('input', { type: 'checkbox', checked: all, disabled: !visible.length,
+    bulk.classList.toggle('has-selection', selected.size > 0);
+    replace(bulk, el('label', { class: 'check-label' }, el('input', { type: 'checkbox', checked: all, disabled: !visible.length,
       onchange: () => {
         selected.clear();
         if (!all) visible.forEach(b => selected.add(b.id));
         paint();
-      } }), ' 全选'),
+      } }), '全选'),
       el('span', { class: 'muted' }, selected.size ? '已选 ' + selected.size + ' 本' : '共 ' + visible.length + ' 本'),
       ...(!selected.size ? [] : [
         el('button', { class: 'btn btn-sm', onclick: () => editMetadata([...selected]) }, '分类与标签'),
@@ -87,7 +89,7 @@ export function collection(open: (id: string) => void, limit: HTMLSelectElement,
     for (const id of selected) if (!ids.has(id)) selected.delete(id);
     paintBulk();
     if (!visible.length) {
-      replace(list, el('p', { class: 'hint' }, books.length ? '没有匹配的书籍。' : '书架还是空的，先去搜索下载一本书吧。'));
+      replace(list, el('div', { class: 'empty-state' }, books.length ? '没有匹配的书籍。' : '书架还是空的，先去搜索下载一本书吧。'));
       return;
     }
     replace(list, ...visible.map(book => {

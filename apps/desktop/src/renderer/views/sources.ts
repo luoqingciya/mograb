@@ -267,7 +267,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
     if (sources.length === 0) {
       replace(
         listEl,
-        el('p', { class: 'hint' }, '还没有安装任何书源。点击上方「+ 安装 / 更新书源」添加。'),
+        el('div', { class: 'empty-state' }, '还没有安装任何书源。点击上方「+ 安装 / 更新书源」添加。'),
       );
       return;
     }
@@ -412,7 +412,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
     el('details', { class: 'drawer' },
       el('summary', { class: 'drawer-summary' }, '书源开发 · 静态检查、离线测试与新建'), tools),
     el('div', { class: 'toolbar' },
-      el('label', {}, live, ' 体检时联网访问首页'),
+      el('label', { class: 'check-label' }, live, '体检时联网访问首页'),
       el('button', { class: 'btn btn-sm', onclick: async event => {
         const button = event.currentTarget as HTMLButtonElement;
         button.disabled = live.disabled = true;

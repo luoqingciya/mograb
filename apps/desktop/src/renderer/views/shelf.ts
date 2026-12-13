@@ -352,7 +352,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
         : subset;
 
       if (filtered.length === 0) {
-        replace(tocList, el('p', { class: 'hint' }, '暂无匹配章节。'));
+        replace(tocList, el('div', { class: 'empty-state' }, '暂无匹配章节。'));
         return;
       }
 
@@ -400,19 +400,57 @@ export function createShelfView(deps: ShelfViewDeps): View {
         backBtn,
         el('div', { class: 'detail-actions' }, checkUpdateBtn, download),
       ),
-      el('h1', {}, book.title),
-      el('p', { class: 'hint' }, meta),
-      el('div', { class: 'toolbar library-tools' },
-        editionPicker(book, resume),
-        '自动追更', follow, followExport, checkNow, result),
-      backupControls(book),
-      el('p', { class: 'hint' }, '运行期间按间隔追更，更新成功后可自动导出。已完结书籍会停止追更。'),
-      book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
-      el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
-      diffLine,
-      resume ? el('button', { class: 'btn btn-sm resume', onclick: () => loadChapter(book.id, resume.id) },
-        '继续阅读 · ' + resume.title) : null,
-      el('div', { class: 'toolbar' }, filterInput, el('label', {}, onlyMarked, ' 只看书签（' + marked.size + '）')),
+      el(
+        'section',
+        { class: 'panel-box book-hero' },
+        el('h1', {}, book.title),
+        el('p', { class: 'hint' }, meta),
+        book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
+        resume
+          ? el(
+              'button',
+              {
+                class: 'btn primary resume',
+                type: 'button',
+                onclick: () => loadChapter(book.id, resume.id),
+              },
+              '继续阅读 · ' + resume.title,
+            )
+          : null,
+        diffLine,
+      ),
+      el(
+        'section',
+        { class: 'panel-box detail-controls' },
+        el(
+          'div',
+          { class: 'detail-row' },
+          el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
+        ),
+        el(
+          'div',
+          { class: 'detail-row' },
+          el(
+            'div',
+            { class: 'toolbar' },
+            editionPicker(book, resume),
+            el('span', { class: 'field-label' }, '自动追更'),
+            follow,
+            followExport,
+            checkNow,
+            result,
+          ),
+          el('p', { class: 'hint' }, '运行期间按间隔追更，更新成功后可自动导出。已完结书籍会停止追更。'),
+        ),
+        el('div', { class: 'detail-row' }, backupControls(book)),
+      ),
+      el('h2', { class: 'section-title' }, '章节目录'),
+      el(
+        'div',
+        { class: 'toolbar' },
+        filterInput,
+        el('label', { class: 'check-label' }, onlyMarked, '只看书签（' + marked.size + '）'),
+      ),
       tocList,
     );
   }
@@ -444,10 +482,10 @@ export function createShelfView(deps: ShelfViewDeps): View {
       );
     }
 
-    const navBar = () =>
+    const navBar = (extraClass = '') =>
       el(
         'div',
-        { class: 'reader-nav' },
+        { class: extraClass ? `reader-nav ${extraClass}` : 'reader-nav' },
         el(
           'button',
           {
@@ -535,11 +573,17 @@ export function createShelfView(deps: ShelfViewDeps): View {
     replace(
       root,
       el('div', { class: 'detail-header reader-header' }, navBar(), fontControls),
-      el('p', { class: 'card-meta' }, '← → 翻章　B 切换书签　Esc 返回目录'),
+      el(
+        'p',
+        { class: 'reader-shortcuts' },
+        el('span', {}, el('kbd', {}, '←'), el('kbd', {}, '→'), ' 翻章'),
+        el('span', {}, el('kbd', {}, 'B'), ' 切换书签'),
+        el('span', {}, el('kbd', {}, 'Esc'), ' 返回目录'),
+      ),
       el('h1', { class: 'reader-title' }, `#${ch.index} ${ch.title}`),
-      el('p', { class: 'hint' }, `${book.title} · ${formatWordCount(ch.word_count)}`),
+      el('p', { class: 'hint reader-subtitle' }, `${book.title} · ${formatWordCount(ch.word_count)}`),
       bodyEl,
-      navBar(),
+      navBar('reader-nav-bottom'),
     );
     const viewport = root.parentElement;
     if (viewport && ch.content) {

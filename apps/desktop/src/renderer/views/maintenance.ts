@@ -95,7 +95,7 @@ export function cleaningPanel() {
     } finally { controls.disabled = false; }
   }
   controls.append(
-    el('div', { class: 'detail-actions' }, el('label', {}, enabled, ' 启用正文清洗'), script),
+    el('div', { class: 'detail-actions' }, el('label', { class: 'check-label' }, enabled, '启用正文清洗'), script),
     el('label', { class: 'stack' }, '广告过滤 · 每行一条正则表达式，匹配后移除整行', remove),
     el('div', { class: 'detail-actions' }, '按顺序替换文字',
       el('button', { class: 'btn btn-sm', onclick: () => addRow() }, '添加替换')),

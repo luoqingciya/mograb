@@ -42,10 +42,13 @@ export function createLogsView(): View {
   filter.oninput = paint;
   target.onchange = lines.onchange = follow.onchange = refresh;
   const element = el('section', { class: 'view' },
-    el('h1', {}, '运行日志'),
-    el('p', { class: 'hint' }, '读取本地日志末尾最多 1 MiB，跟随时每 1.5 秒刷新。'),
-    el('div', { class: 'toolbar' }, target, lines, filter, el('label', {}, follow, ' 跟随'),
-      el('button', { class: 'btn', onclick: refresh }, '刷新')), output);
+    el('div', { class: 'detail-header' },
+      el('div', {},
+        el('h1', {}, '运行日志'),
+        el('p', { class: 'hint' }, '读取本地日志末尾最多 1 MiB，跟随时每 1.5 秒刷新。')),
+      el('button', { class: 'btn btn-sm', type: 'button', onclick: refresh }, '刷新')),
+    el('div', { class: 'toolbar' }, target, lines, filter, el('label', { class: 'check-label' }, follow, '跟随')),
+    output);
   void refresh();
   return { element, dispose() { revision++; window.clearTimeout(timer); } };
 }

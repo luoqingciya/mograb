@@ -107,10 +107,28 @@ function writeSavedThemeMode(mode: ThemeMode): void {
   }
 }
 
+const themeIconPaths: Record<ThemeMode, string> = {
+  dark: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+  light:
+    'M12 4v2m0 12v2M4 12h2m12 0h2m-3.34-5.66 1.41-1.41M6.34 17.66l1.41-1.41m0-9.9L6.34 4.93m11.32 11.32 1.41 1.41M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  system: 'M3 5h18v11H3zM8 20h8M12 16v4',
+};
+
+function themeIcon(mode: ThemeMode): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', themeIconPaths[mode]);
+  svg.append(path);
+  return svg;
+}
+
 function updateThemeButton(): void {
   const button = document.querySelector<HTMLButtonElement>('#theme-toggle');
   if (button) {
-    button.textContent = `主题：${THEME_MODE_LABEL[currentThemeMode]}`;
+    replace(button, themeIcon(currentThemeMode), `主题：${THEME_MODE_LABEL[currentThemeMode]}`);
   }
 }
 
@@ -256,12 +274,15 @@ function buildSidebar(): void {
       title: '切换深色 / 浅色 / 跟随系统主题',
       onclick: cycleThemeMode,
     },
+    themeIcon(currentThemeMode),
     `主题：${THEME_MODE_LABEL[currentThemeMode]}`,
   );
-  replace(
-    sidebar,
-    el('div', { class: 'brand' }, el('span', { 'aria-hidden': 'true' }, '墨'), 'MoGrab'),
-    ...PAGES.map((page) =>
+  const navItems: HTMLElement[] = [];
+  for (const page of PAGES) {
+    if (page.id === 'sources') {
+      navItems.push(el('div', { class: 'nav-divider', role: 'separator' }));
+    }
+    navItems.push(
       el(
         'button',
         {
@@ -270,9 +291,15 @@ function buildSidebar(): void {
           'data-page': page.id,
           onclick: () => switchTo(page.id),
         },
-        navIcon(page.id), page.label,
+        navIcon(page.id),
+        page.label,
       ),
-    ),
+    );
+  }
+  replace(
+    sidebar,
+    el('div', { class: 'brand' }, el('span', { 'aria-hidden': 'true' }, '墨'), 'MoGrab'),
+    ...navItems,
     el('div', { class: 'sidebar-footer' }, themeBtn),
   );
 }

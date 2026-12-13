@@ -47,7 +47,13 @@ export function createTasksView(deps: TasksViewDeps): View {
     currentFilter = 'all';
     void refresh();
   };
-  const filterRow = el('div', { class: 'chip-row' });
+  const filterChips = el('div', { class: 'chip-row' });
+  const filterRow = el(
+    'div',
+    { class: 'tasks-toolbar' },
+    filterChips,
+    el('div', { class: 'toolbar-controls' }, exact, limit),
+  );
   const list = el('div', { class: 'task-list' });
   const exportList = el('div', { class: 'task-list' });
   const status = el('div', { class: 'status' });
@@ -140,8 +146,7 @@ export function createTasksView(deps: TasksViewDeps): View {
       { id: 'failed', label: '失败 / 取消' },
     ];
     replace(
-      filterRow,
-      exact, limit,
+      filterChips,
       ...defs.map((d) =>
         el(
           'button',
@@ -159,15 +164,6 @@ export function createTasksView(deps: TasksViewDeps): View {
           },
           d.label,
         ),
-      ),
-      el(
-        'button',
-        {
-          class: 'chip',
-          type: 'button',
-          onclick: () => void refresh(),
-        },
-        '刷新',
       ),
     );
   }
@@ -202,7 +198,7 @@ export function createTasksView(deps: TasksViewDeps): View {
     if (visible.length === 0) {
       replace(
         list,
-        el('p', { class: 'hint' }, '还没有匹配的任务。去「搜索」或「书架」页触发任务吧。'),
+        el('div', { class: 'empty-state' }, '还没有匹配的任务。去「搜索」或「书架」页触发任务吧。'),
       );
     } else {
       replace(list, ...visible.map((task) => renderTask(task)));
@@ -316,6 +312,13 @@ export function createTasksView(deps: TasksViewDeps): View {
       );
     }
 
+    const statusTone =
+      task.status === 'success'
+        ? 'ok'
+        : task.status === 'failed' || task.status === 'cancelled'
+          ? 'bad'
+          : 'warn';
+
     return el(
       'article',
       { class: 'card task' },
@@ -328,8 +331,9 @@ export function createTasksView(deps: TasksViewDeps): View {
           el(
             'span',
             { class: 'card-title' },
-            `${TYPE_LABEL[task.type] ?? task.type} · ${TASK_STATUS_LABEL[task.status]}`,
+            TYPE_LABEL[task.type] ?? task.type,
           ),
+          el('span', { class: `badge ${statusTone}` }, TASK_STATUS_LABEL[task.status]),
           targetHint ? el('span', { class: 'badge' }, targetHint) : null,
         ),
         el('div', { class: 'card-meta' }, `${counts} · ${task.id}`),
@@ -344,7 +348,7 @@ export function createTasksView(deps: TasksViewDeps): View {
 
   function renderExports(): void {
     if (exports.length === 0) {
-      replace(exportList, el('p', { class: 'hint' }, '暂无导出记录。'));
+      replace(exportList, el('div', { class: 'empty-state' }, '暂无导出记录。'));
       return;
     }
 
@@ -384,8 +388,25 @@ export function createTasksView(deps: TasksViewDeps): View {
   const element = el(
     'section',
     { class: 'view' },
-    el('h1', {}, '下载与导出任务'),
-    el('p', { class: 'hint' }, '进度通过 SSE 实时推送，可直接暂停、恢复、取消或重试任务。'),
+    el(
+      'div',
+      { class: 'detail-header' },
+      el(
+        'div',
+        {},
+        el('h1', {}, '下载与导出任务'),
+        el('p', { class: 'hint' }, '进度通过 SSE 实时推送，可直接暂停、恢复、取消或重试任务。'),
+      ),
+      el(
+        'button',
+        {
+          class: 'btn btn-sm',
+          type: 'button',
+          onclick: () => void refresh(),
+        },
+        '刷新',
+      ),
+    ),
     filterRow,
     status,
     list,

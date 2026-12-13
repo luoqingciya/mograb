@@ -174,7 +174,8 @@ export function createSearchView(deps: SearchViewDeps): View {
     errors: { source_id: string; message: string }[],
   ): void {
     if (items.length === 0 && errors.length === 0) {
-      replace(status, el('span', { class: 'muted' }, '没搜到结果'));
+      replace(status);
+      replace(results, el('div', { class: 'empty-state' }, '没搜到匹配书籍，换个关键词或书源试试。'));
       return;
     }
 
@@ -203,12 +204,14 @@ export function createSearchView(deps: SearchViewDeps): View {
         return el('option', { value: i }, [sourceName(hit.source_id), score(hit.source_id)].join(' · '));
 
       }));
-    const intro = el('div', { class: 'card-desc' });
+    const intro = el('div', { class: 'card-desc clamp' });
     const meta = el('div', { class: 'card-meta' });
     function showEdition() {
       item = group[Number(source.value)]!;
       meta.textContent = [item.author ?? '佚名', sourceName(item.source_id), score(item.source_id), quality(item.source_id)].filter(Boolean).join(' · ');
-      intro.textContent = item.intro?.trim() ?? '';
+      const text = item.intro?.trim() ?? '';
+      intro.textContent = text;
+      intro.title = text;
       source.title = item.url;
     }
     source.onchange = showEdition;
@@ -216,7 +219,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     const download = el(
       'button',
       {
-        class: 'btn primary',
+        class: 'btn primary btn-sm',
         type: 'button',
         onclick: () => deps.onDownload(item, options.params()),
       },

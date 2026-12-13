@@ -57,6 +57,7 @@ export function createFindView(deps: FindViewDeps): View {
 
   const limit = limitSelect(50, 500);
   const form = el('form', { class: 'search-bar wide' }, input, bookSelect, limit, submit);
+  const searchPanel = el('div', { class: 'search-panel' }, form);
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -105,7 +106,7 @@ export function createFindView(deps: FindViewDeps): View {
     const readBtn = el(
       'button',
       {
-        class: 'btn',
+        class: 'btn btn-sm',
         type: 'button',
         onclick: () => deps.onOpenChapter(hit.book_id, hit.chapter_id),
       },
@@ -121,7 +122,7 @@ export function createFindView(deps: FindViewDeps): View {
         el('div', { class: 'card-title' }, `${hit.book_title} · #${hit.chapter_index} ${hit.chapter_title}`),
         buildHighlightedSnippet(hit.snippet, keyword),
       ),
-      readBtn,
+      el('div', { class: 'card-actions' }, readBtn),
     );
   }
 
@@ -130,7 +131,7 @@ export function createFindView(deps: FindViewDeps): View {
     { class: 'view' },
     el('h1', {}, '全文检索'),
     el('p', { class: 'hint' }, '纯本地 SQLite 检索已下载章节正文（字面匹配，不联网）。'),
-    form,
+    searchPanel,
     status,
     results,
   );
