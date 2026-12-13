@@ -2,6 +2,7 @@
 //! MoGrab 核心库入口。
 
 pub mod app;
+pub mod backup;
 pub mod config;
 pub mod content;
 pub mod covers;

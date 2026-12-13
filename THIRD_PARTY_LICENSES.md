@@ -185,3 +185,31 @@ for d in sorted(md.distributions(), key=lambda x: (x.metadata['Name'] or '').low
 ```
 
 建议在 CI 中加入自动化检查（见 `docs/development/ci.md` 待补项）。
+
+## 简繁转换依赖 opencc-fmmseg 0.8.0
+
+[opencc-fmmseg](https://github.com/laisuk/opencc-fmmseg) 使用 OpenCC 词典。以下为该 Rust 库随包提供的许可证。
+
+```text
+MIT License
+
+Copyright (c) 2025 laisuk@yahoo.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! CLI 子命令注册模块。
 
+pub mod backup;
 pub mod book;
 pub mod cache;
+pub mod clean;
 pub mod completion;
 pub mod config;
 pub mod download;

@@ -25,7 +25,7 @@ import {
 import { el, exportOptions, limitSelect, replace } from '../dom.js';
 import { collection } from './collection.js';
 import { subscribeBook } from '../follow.js';
-import { changeBooks, entry, readerPrefs, saveReader, workKey } from '../library.js';
+import { changeBooks, entry, readerPrefs, saveReader, workKey, position, savePosition } from '../library.js';
 import type { View } from './view.js';
 
 export interface ShelfInitialTarget {
@@ -57,6 +57,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
   let selectedBook: BookOut | null = null;
   let chapters: ChapterSummaryOut[] = [];
   let activeChapter: ChapterDetailOut | null = null;
+  let detachReader = () => {};
   let request = 0;
   let chapterFilter = '';
 
@@ -117,6 +118,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
     try {
       const detail = await getChapter(bookId, chapterId);
       if (disposed || seq !== request) return;
+      detachReader();
       activeChapter = detail;
       renderReader();
     } catch (error) {
@@ -127,6 +129,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
   }
 
   function renderBookDetail(): void {
+    detachReader();
     const book = selectedBook;
     if (!book) return;
 
@@ -144,6 +147,8 @@ export function createShelfView(deps: ShelfViewDeps): View {
       '← 返回书架',
     );
 
+    const last = position(book.id);
+    const resume = chapters.find(c => c.id === last?.chapter && c.has_content);
     const key = workKey(book);
     const editions = loadedBooks.filter(candidate => workKey(candidate) === key);
     const switchEdition = el('select', { class: 'input compact', 'aria-label': '切换本地书源' },
@@ -343,6 +348,8 @@ export function createShelfView(deps: ShelfViewDeps): View {
       book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
       el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
       diffLine,
+      resume ? el('button', { class: 'btn btn-sm resume', onclick: () => loadChapter(book.id, resume.id) },
+        '继续阅读 · ' + resume.title) : null,
       el('div', { class: 'toolbar' }, filterInput, el('label', {}, onlyMarked, ' 只看书签（' + marked.size + '）')),
       tocList,
     );
@@ -399,8 +406,8 @@ export function createShelfView(deps: ShelfViewDeps): View {
             onclick: () => {
               request++;
               activeChapter = null;
-              if (root.parentElement) root.parentElement.scrollTop = 0;
               renderBookDetail();
+              if (root.parentElement) root.parentElement.scrollTop = 0;
             },
           },
           '目录',
@@ -472,7 +479,25 @@ export function createShelfView(deps: ShelfViewDeps): View {
       bodyEl,
       navBar(),
     );
-    if (root.parentElement) root.parentElement.scrollTop = 0;
+    const viewport = root.parentElement;
+    if (viewport && ch.content) {
+      const previous = position(bookId);
+      viewport.scrollTop = previous?.chapter === chapterId ? previous.offset : 0;
+      const record = () => savePosition(bookId, { chapter: chapterId, offset: viewport.scrollTop });
+      let timer: number | undefined;
+      const onScroll = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(record, 180);
+      };
+      record();
+      viewport.addEventListener('scroll', onScroll);
+      detachReader = () => {
+        viewport.removeEventListener('scroll', onScroll);
+        window.clearTimeout(timer);
+        record();
+        detachReader = () => {};
+      };
+    }
   }
 
   function shortcuts(event: KeyboardEvent) {
@@ -503,6 +528,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
   return {
     element: root,
     dispose: () => {
+      detachReader();
       disposed = true;
       window.removeEventListener('library-change', onChange);
       window.removeEventListener('keydown', shortcuts);

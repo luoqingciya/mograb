@@ -342,3 +342,21 @@ export const listTaskItems = (id: string) =>
   request<{ title: string | null; status: string; attempts: number; error_message: string | null }[]>(
     `/tasks/${encodeURIComponent(id)}/items`,
   );
+
+export interface CleaningRules {
+  enabled: boolean;
+  script: 'original' | 'simplified' | 'traditional';
+  remove: string[];
+  replace: [string, string][];
+}
+
+export const cleaningRules = (rules?: CleaningRules) =>
+  invokeTauri<CleaningRules>('cleaning_rules', { rules });
+export const previewCleaning = (rules: CleaningRules, text: string) =>
+  invokeTauri<string>('preview_cleaning', { rules, text });
+export const libraryState = (value?: string) =>
+  invokeTauri<string | null>('library_state', { value });
+export const createBackup = (file: string) =>
+  invokeTauri<{ books: number; chapters: number; sources: number }>('create_backup', { file });
+export const restoreBackup = (file: string) => invokeTauri<string>('restore_backup', { file });
+export const resetLibrary = () => invokeTauri<void>('reset_library');

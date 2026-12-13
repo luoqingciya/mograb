@@ -11,9 +11,9 @@ import {
   normalizeThemeMode,
   resolveTheme,
 } from '../shared/theme.js';
-import { openLibrary } from './library.js';
+import { openLibrary, syncLibrary } from './library.js';
 import { startFollow } from './follow.js';
-import { ApiError, configure, createTask, getAppInfo } from './api.js';
+import { ApiError, configure, createTask, getAppInfo, libraryState } from './api.js';
 import { el, replace, requireElement } from './dom.js';
 import { createLogsView } from './views/logs.js';
 import { createFindView } from './views/find.js';
@@ -304,6 +304,8 @@ async function bootstrap(): Promise<void> {
   try {
     const info = await getAppInfo();
     openLibrary(info.dataDir, message => notify(message, 'error'));
+    try { await syncLibrary(libraryState); }
+    catch (error) { notify('阅读偏好同步失败：' + String(error), 'error'); }
     startFollow(notify);
   } catch (error) {
     notify('无法加载本地书架偏好：' + String(error), 'error');

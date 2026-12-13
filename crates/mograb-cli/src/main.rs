@@ -33,6 +33,10 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// 阅读与导出时的正文清洗规则
+    Clean(commands::clean::CleanArgs),
+    /// 备份书架、书源、配置与偏好，或在新目录恢复
+    Backup(commands::backup::BackupArgs),
     /// 初始化数据目录、默认配置、数据库与认证令牌
     Init(commands::init::InitArgs),
     /// 配置与路径管理
@@ -76,6 +80,8 @@ async fn dispatch() -> Result<(), CliExit> {
     };
     let verbose = cli.verbose;
     match cmd {
+        Commands::Clean(a) => commands::clean::run(a, verbose).await,
+        Commands::Backup(a) => commands::backup::run(a).await,
         Commands::Init(a) => commands::init::run(a, verbose).await,
         Commands::Config(a) => commands::config::run(a),
         Commands::Source(a) => commands::source::run(a, verbose).await,

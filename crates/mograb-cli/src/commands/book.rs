@@ -143,8 +143,9 @@ pub async fn run(args: BookArgs, verbose: bool) -> Result<(), CliExit> {
             .get_by_index(&book.id, index)
             .await
             .map_err(|e| fail_err(&e, args.json))?;
+        let rules = mograb_core::content::rules::Rules::load(app.preferences.as_ref()).await;
         app.aclose().await;
-        let Some(ch) = ch else {
+        let Some(mut ch) = ch else {
             return Err(fail_msg(
                 "ENTITY_NOT_FOUND",
                 &format!("章节不存在: book_id={book_id}, index={index}"),
@@ -153,6 +154,9 @@ pub async fn run(args: BookArgs, verbose: bool) -> Result<(), CliExit> {
                 args.json,
             ));
         };
+        rules
+            .and_then(|r| r.compile()?.chapter(&mut ch))
+            .map_err(|e| fail_err(&e, args.json))?;
         if args.json {
             emit_json(&ch);
         } else {

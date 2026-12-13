@@ -41,6 +41,7 @@ use tracing::debug;
 pub const PROGRESS_NOTIFY_INTERVAL: Duration = Duration::from_secs(1);
 
 struct SharedAppState {
+    preferences: Arc<dyn SettingsRepository>,
     settings: AppSettings,
     paths: Paths,
     books: Arc<dyn BookRepository>,
@@ -266,8 +267,18 @@ impl TaskHandler for ExportHandler {
         };
         self.shared.exports.save(&record).await?;
 
-        let chapters = self.shared.chapters.list_by_book(&book.id).await?;
-        match exporter.export(&book, &chapters, &target).await {
+        let result = async {
+            let mut chapters = self.shared.chapters.list_by_book(&book.id).await?;
+            let filter = crate::content::rules::Rules::load(self.shared.preferences.as_ref())
+                .await?
+                .compile()?;
+            for chapter in &mut chapters {
+                filter.chapter(chapter)?;
+            }
+            exporter.export(&book, &chapters, &target).await
+        }
+        .await;
+        match result {
             Ok(result) => {
                 record.status = ExportStatus::Success;
                 record.path = Some(result.path.display().to_string());
@@ -420,6 +431,7 @@ impl Application {
         ));
 
         let shared = Arc::new(SharedAppState {
+            preferences: Arc::clone(&preferences),
             settings: settings.clone(),
             paths: paths.clone(),
             books: Arc::clone(&books),
