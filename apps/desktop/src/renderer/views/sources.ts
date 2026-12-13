@@ -18,7 +18,7 @@ import {
   rescanSources,
 } from '../api.js';
 import { confirmAction, el, replace } from '../dom.js';
-import { addSample, quality, samples } from '../library.js';
+import { addSample, quality, samples, sourceScore } from '../library.js';
 import type { View } from './view.js';
 
 export interface SourcesViewDeps {
@@ -366,7 +366,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
                 `能力：${src.capabilities.join(', ') || '-'}${src.homepage ? ` · ${src.homepage}` : ''}`,
               ),
               latest ? el('div', { class: 'card-sub', title: '最近检测 ' + new Date(latest.time).toLocaleString() },
-                '首页检测 · ' + quality(src.id)) : el('div', { class: 'card-sub' }, src.homepage ? '尚无联网样本' : '未声明首页，无法测速'),
+                '评分 ' + sourceScore(src.id) + '/100 · ' + quality(src.id)) : el('div', { class: 'card-sub' }, src.homepage ? '尚无联网样本' : '未声明首页，无法测速'),
               src.description ? el('div', { class: 'card-desc' }, src.description) : null,
             ),
             actions,
@@ -417,7 +417,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
           }
         } finally { button.disabled = live.disabled = false; }
       } }, '全部体检')),
-    el('p', { class: 'hint' }, '联网体检记录最近 20 次首页检测，显示成功请求的平均耗时和成功率。离线体检不计入。'),
+    el('p', { class: 'hint' }, '评分基于最近 20 次联网体检与搜索，成功率权重为 80%，其余为成功请求耗时。'),
     status,
     listEl,
   );

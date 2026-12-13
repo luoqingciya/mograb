@@ -140,3 +140,24 @@ test('手动检查可跳过间隔，已完结书籍停止追更', async t => {
   assert.equal(entry('a').minutes, 0);
   assert.match(entry('a').result, /已完结/);
 });
+
+test('书源评分综合成功率与耗时，未采样时不评分', async () => {
+  const { sourceScore } = await import('../dist/renderer/library.js');
+  assert.equal(sourceScore('unrated'), null);
+  for (let i = 0; i < 4; i++) {
+    addSample('fast', true, 100, 'search');
+    addSample('slow', true, 4000);
+    addSample('unreliable', i === 0, 10, 'search');
+  }
+  assert.ok(sourceScore('fast') > sourceScore('slow'));
+  assert.ok(sourceScore('slow') > sourceScore('unreliable'));
+});
+
+test('本地换源仅跳转到序号和标题都唯一吻合的章节', async () => {
+  const { chapterMatch } = await import('../dist/renderer/library.js');
+  const source = { id: 'original', title: '第一章', index: 0 };
+  const target = { id: 'target', title: ' 第一章 ', index: 0 };
+  assert.equal(chapterMatch(source, [source], [target]), target);
+  assert.equal(chapterMatch(source, [source], [{ ...target, index: 1 }]), undefined);
+  assert.equal(chapterMatch(source, [source], [target, { ...target, id: 'duplicate', index: 1 }]), undefined);
+});

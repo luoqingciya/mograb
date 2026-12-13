@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Task 模块入口。
 
+pub mod edition;
 pub mod manager;
 pub mod queue;
 pub mod runner;

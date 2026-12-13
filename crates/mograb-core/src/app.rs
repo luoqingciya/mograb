@@ -162,15 +162,29 @@ impl TaskHandler for DownloadHandler {
             }),
         };
 
+        let backup =
+            crate::task::edition::EditionRef::load(self.shared.preferences.as_ref(), &book_id)
+                .await?;
         let report = self
             .shared
             .scheduler
-            .run(&book_id, Some(progress_hook), Some(cancel.clone()), None)
+            .run_with_backup(
+                &book_id,
+                Some(progress_hook),
+                Some(cancel.clone()),
+                None,
+                backup.as_ref(),
+            )
             .await?;
 
         task.total = report.plan.total as i64;
         task.completed = report.downloaded as i64;
         task.failed = report.failed as i64;
+        task.params.remove("backup_recovered");
+        if report.recovered > 0 {
+            task.params
+                .insert("backup_recovered".into(), json!(report.recovered));
+        }
         if !report.plan.missing.is_empty() {
             let missing_vals: Vec<Value> = report
                 .plan
@@ -513,6 +527,27 @@ impl Application {
         })
     }
 
+    pub async fn configure_backup_source(
+        &self,
+        book_id: &str,
+        edition: Option<&crate::task::edition::EditionRef>,
+    ) -> MoGrabResult<()> {
+        let book = self.books.get(book_id).await?.ok_or_else(|| {
+            MoGrabError::entity_not_found(
+                format!("书籍不存在: {book_id}"),
+                json!({"book_id": book_id}),
+            )
+        })?;
+        if let Some(reference) = edition {
+            let (candidate, catalog) = self.scheduler.preview_edition(reference).await?;
+            crate::task::edition::verify_edition(&book, &candidate)?;
+            if catalog.is_empty() {
+                return Err(MoGrabError::task_parameter("备用书源目录为空"));
+            }
+        }
+        crate::task::edition::EditionRef::save(self.preferences.as_ref(), book_id, edition).await
+    }
+
     pub async fn aclose(&self) {
         self.task_manager.stop(true).await;
         self.database.dispose().await;
@@ -660,7 +695,12 @@ fn build_handlers(
 mod tests {
     use super::*;
     use crate::domain::enums::TaskStatus;
-    use axum::{Router, response::Html, routing::get};
+    use axum::{
+        Router,
+        http::StatusCode,
+        response::{Html, IntoResponse},
+        routing::get,
+    };
     use std::path::Path;
     use tokio::net::TcpListener;
 
@@ -672,6 +712,11 @@ mod tests {
         let chapter_html =
             include_str!("../../../tests/fixtures/example-source/fixtures/chapter.html");
 
+        let missing_primary = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fail_flag = Arc::clone(&missing_primary);
+        let mirror_book = book_html.replace("/book/1001/chapter/", "/mirror/1001/chapter/");
+        let mirror_content = chapter_html.replace("汪淼", "备用版本中的汪淼");
+
         let app_router = Router::new()
             .route("/search", get(move || async move { Html(search_html) }))
             .route("/book/1001", get(move || async move { Html(book_html) }))
@@ -681,11 +726,27 @@ mod tests {
             )
             .route(
                 "/book/1001/chapter/2",
-                get(move || async move { Html(chapter_html) }),
+                get(move || {
+                    let fail_flag = Arc::clone(&fail_flag);
+                    async move {
+                        if fail_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        Html(chapter_html).into_response()
+                    }
+                }),
             )
             .route(
                 "/book/1001/chapter/3",
                 get(move || async move { Html(chapter_html) }),
+            )
+            .route(
+                "/mirror/1001",
+                get(move || async move { Html(mirror_book) }),
+            )
+            .route(
+                "/mirror/1001/chapter/2",
+                get(move || async move { Html(mirror_content) }),
             );
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -698,6 +759,7 @@ mod tests {
         let paths = get_paths(Some(dir.path()));
         let mut settings = AppSettings::default();
         settings.download.request_interval_ms = 0;
+        settings.cache.enabled = false;
 
         let app = Application::create(Some(settings), Some(paths), Some("error"), false, None)
             .await
@@ -735,6 +797,18 @@ mod tests {
         assert!(task.params.contains_key("export_id"));
         let book_id = task.book_id.unwrap();
 
+        let mirror_yaml = source_yaml.replace("id: example", "id: mirror");
+        let mirror = crate::source::load_source_str(&mirror_yaml, "mirror").unwrap();
+        app.sources.save(&mirror).await.unwrap();
+        let mirror_ref = crate::task::edition::EditionRef {
+            source_id: mirror.id,
+            url: format!("http://{addr}/mirror/1001"),
+        };
+        app.configure_backup_source(&book_id, Some(&mirror_ref))
+            .await
+            .unwrap();
+        missing_primary.store(true, std::sync::atomic::Ordering::Relaxed);
+
         // An update should regenerate the requested export after missing
         // chapters have been downloaded and skip it on a subsequent no-op.
         app.chapters.delete_by_book(&book_id).await.unwrap();
@@ -762,6 +836,15 @@ mod tests {
             .unwrap();
         assert_eq!(update_task.status, TaskStatus::Success);
         assert_eq!(update_task.completed, 3);
+        assert_eq!(update_task.params["backup_recovered"], 1);
+        let recovered = app
+            .chapters
+            .get_by_index(&book_id, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered.url, format!("http://{addr}/book/1001/chapter/2"));
+        assert!(recovered.content.unwrap().contains("备用版本中的汪淼"));
         assert!(std::fs::read(&update_target).unwrap().starts_with(b"PK"));
 
         std::fs::remove_file(&update_target).unwrap();

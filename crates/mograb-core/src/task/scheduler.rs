@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! 下载调度与增量更新。
 
+use super::edition::{EditionRef, align_catalogs, verify_edition};
 use crate::content::normalizer::count_words;
 use crate::content::pipeline::ContentPipeline;
 use crate::covers::CoverStore;
 use crate::domain::book::Book;
 use crate::domain::chapter::{Chapter, compute_content_hash, normalize_url};
-use crate::domain::enums::BookStatus;
+use crate::domain::enums::{BookStatus, SourceCapability};
 use crate::domain::ids::new_id;
 use crate::domain::source::{InstalledSource, SourceSpec};
 use crate::errors::{MoGrabError, MoGrabResult};
 use crate::export::base::Exporter;
-use crate::source::engine::{ChapterDraft, SourceEngine};
+use crate::source::engine::{BookDraft, ChapterDraft, SourceEngine};
 use crate::storage::repository::{BookRepository, ChapterRepository, SourceRepository};
 use async_trait::async_trait;
 use chrono::Utc;
@@ -108,7 +109,11 @@ pub fn compute_chapter_diff(local: &[Chapter], remote: &[ChapterDraft]) -> Chapt
 
         matched_local.insert(idx);
         let existing = &local[idx];
-        if existing.title != draft.title
+        if existing
+            .content
+            .as_ref()
+            .is_none_or(|content| content.trim().is_empty())
+            || existing.title != draft.title
             || normalize_url(&existing.url) != normalize_url(&draft.url)
         {
             diff.changed.push(draft.clone());
@@ -144,6 +149,7 @@ impl DownloadPlan {
 
 #[derive(Debug, Clone)]
 pub struct ChapterFailure {
+    pub index: i64,
     pub title: String,
     pub url: String,
     pub code: String,
@@ -152,6 +158,7 @@ pub struct ChapterFailure {
 
 #[derive(Debug, Clone)]
 pub struct DownloadReport {
+    pub recovered: usize,
     pub plan: DownloadPlan,
     pub downloaded: usize,
     pub failed: usize,
@@ -281,7 +288,7 @@ impl DownloadScheduler {
 
     pub async fn plan_update(&self, book_id: &str) -> MoGrabResult<DownloadPlan> {
         let (book, source) = self.load(book_id).await?;
-        self.build_plan(&book, &source).await
+        self.build_plan(&book, &source).await.map(|(plan, _)| plan)
     }
 
     pub async fn run(
@@ -291,14 +298,27 @@ impl DownloadScheduler {
         cancel: Option<CancellationToken>,
         export_to: Option<&Path>,
     ) -> MoGrabResult<DownloadReport> {
+        self.run_with_backup(book_id, on_progress, cancel, export_to, None)
+            .await
+    }
+
+    pub async fn run_with_backup(
+        &self,
+        book_id: &str,
+        on_progress: Option<Arc<dyn ProgressHook>>,
+        cancel: Option<CancellationToken>,
+        export_to: Option<&Path>,
+        backup: Option<&EditionRef>,
+    ) -> MoGrabResult<DownloadReport> {
         let (book, source) = self.load(book_id).await?;
         let mut book = self.ensure_cover(book, &source).await?;
-        let plan = self.build_plan(&book, &source).await?;
+        let (plan, catalog) = self.build_plan(&book, &source).await?;
 
         if plan.is_noop() {
             info!(book_id, chapters = plan.total, "task.already_up_to_date");
             return Ok(DownloadReport {
                 plan,
+                recovered: 0,
                 downloaded: 0,
                 failed: 0,
                 failures: Vec::new(),
@@ -306,15 +326,39 @@ impl DownloadScheduler {
             });
         }
 
-        let (chapters, failures) = self
+        let (mut chapters, mut failures) = self
             .download_chapters(
                 &source.spec,
                 &book.id,
                 &plan.to_download,
                 on_progress,
-                cancel,
+                cancel.clone(),
             )
             .await?;
+        let mut recovered = 0;
+        if let Some(backup) = backup.filter(|_| !failures.is_empty()) {
+            let token = cancel.unwrap_or_default();
+            let repaired = tokio::select! {
+                _ = token.cancelled() => return Err(MoGrabError::task_cancelled("下载已取消")),
+                result = self.recover_chapters(&book, backup, &catalog, &failures) => result,
+            };
+            match repaired {
+                Ok(repaired) => {
+                    recovered = repaired.len();
+                    let recovered_ids: HashSet<_> = repaired
+                        .iter()
+                        .map(|chapter| (chapter.index, chapter.url.as_str()))
+                        .collect();
+                    failures.retain(|failed| {
+                        !recovered_ids.contains(&(failed.index, failed.url.as_str()))
+                    });
+                    chapters.extend(repaired);
+                }
+                Err(error) => {
+                    warn!(book_id, source_id = %backup.source_id, %error, "task.backup_source_unavailable")
+                }
+            }
+        }
 
         let mut downloaded = 0usize;
         if !chapters.is_empty() {
@@ -343,6 +387,7 @@ impl DownloadScheduler {
 
         Ok(DownloadReport {
             plan,
+            recovered,
             downloaded,
             failed,
             failures,
@@ -384,7 +429,7 @@ impl DownloadScheduler {
         &self,
         book: &Book,
         source: &InstalledSource,
-    ) -> MoGrabResult<DownloadPlan> {
+    ) -> MoGrabResult<(DownloadPlan, Vec<ChapterDraft>)> {
         let drafts = self.engine.fetch_chapters(&source.spec, &book.url).await?;
         let local = self.chapters.list_by_book(&book.id).await?;
         let diff = compute_chapter_diff(&local, &drafts);
@@ -398,14 +443,17 @@ impl DownloadScheduler {
         }
 
         let latest_chapter = drafts.last().map(|d| d.title.clone());
-        Ok(DownloadPlan {
-            book_id: book.id.clone(),
-            total: drafts.len(),
-            to_download: diff.to_download(),
-            skipped: diff.unchanged.len(),
-            missing: diff.missing,
-            latest_chapter,
-        })
+        Ok((
+            DownloadPlan {
+                book_id: book.id.clone(),
+                total: drafts.len(),
+                to_download: diff.to_download(),
+                skipped: diff.unchanged.len(),
+                missing: diff.missing,
+                latest_chapter,
+            },
+            drafts,
+        ))
     }
 
     async fn download_chapters(
@@ -457,6 +505,7 @@ impl DownloadScheduler {
                     Err(err) => {
                         error!(url = %draft.url, error = %err, "task.chapter_failed");
                         Err(ChapterFailure {
+                            index: draft.index,
                             title: draft.title.clone(),
                             url: draft.url.clone(),
                             code: err.code().to_string(),
@@ -499,6 +548,87 @@ impl DownloadScheduler {
 
         chapters.sort_by_key(|c| c.index);
         Ok((chapters, failures))
+    }
+
+    pub async fn preview_edition(
+        &self,
+        reference: &EditionRef,
+    ) -> MoGrabResult<(BookDraft, Vec<ChapterDraft>)> {
+        let url = url::Url::parse(&reference.url)
+            .map_err(|_| MoGrabError::task_parameter("书籍链接无效"))?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(MoGrabError::task_parameter(
+                "请输入无凭据的 HTTP 或 HTTPS 书籍链接",
+            ));
+        }
+        let source = self.require_source(&reference.source_id).await?;
+        self.load_edition(&source, &reference.url).await
+    }
+
+    async fn load_edition(
+        &self,
+        source: &InstalledSource,
+        url: &str,
+    ) -> MoGrabResult<(BookDraft, Vec<ChapterDraft>)> {
+        if !source.is_usable() || !source.spec.supports(SourceCapability::Content) {
+            return Err(MoGrabError::task_parameter("书源不可用或不支持正文"));
+        }
+        let book = self.engine.fetch_book(&source.spec, url).await?;
+        let chapters = self.engine.fetch_chapters(&source.spec, url).await?;
+        Ok((book, chapters))
+    }
+
+    async fn recover_chapters(
+        &self,
+        book: &Book,
+        backup: &EditionRef,
+        primary: &[ChapterDraft],
+        failures: &[ChapterFailure],
+    ) -> MoGrabResult<Vec<Chapter>> {
+        let source = self.require_source(&backup.source_id).await?;
+        let (edition, chapters) = self.load_edition(&source, &backup.url).await?;
+        verify_edition(book, &edition)?;
+        let matches = align_catalogs(primary, &chapters);
+        let originals: HashMap<_, _> = primary
+            .iter()
+            .map(|draft| ((draft.index, draft.url.as_str()), draft))
+            .collect();
+        let mut repaired = Vec::new();
+        for failed in failures {
+            let Some(alternate) = matches.get(&(failed.index, failed.url.clone())) else {
+                continue;
+            };
+            let Some(original) = originals.get(&(failed.index, failed.url.as_str())) else {
+                continue;
+            };
+            match fetch_single_chapter(
+                &self.engine,
+                self.pipeline.as_ref(),
+                &source.spec,
+                &book.id,
+                alternate,
+            )
+            .await
+            {
+                Ok(mut chapter) => {
+                    chapter
+                        .source_chapter_id
+                        .clone_from(&original.source_chapter_id);
+                    chapter.title.clone_from(&original.title);
+                    chapter.url.clone_from(&original.url);
+                    info!(book_id = %book.id, source_id = %source.spec.id, index = chapter.index, "task.backup_chapter_recovered");
+                    repaired.push(chapter);
+                }
+                Err(error) => {
+                    warn!(book_id = %book.id, source_id = %source.spec.id, index = failed.index, %error, "task.backup_chapter_failed")
+                }
+            }
+        }
+        Ok(repaired)
     }
 
     async fn refresh_book_stats(&self, book: &mut Book, plan: &DownloadPlan) -> MoGrabResult<()> {

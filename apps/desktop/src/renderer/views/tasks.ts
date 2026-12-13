@@ -241,7 +241,10 @@ export function createTasksView(deps: TasksViewDeps): View {
       dialog.showModal();
       try {
         const detail = await getTask(task.id);
+        const recovered = detail.params['backup_recovered'];
         replace(body,
+          typeof recovered === 'number' && recovered > 0
+            ? el('p', { class: 'ok' }, '备用书源补齐 ' + recovered + ' 章') : null,
           el('strong', {}, TYPE_LABEL[detail.type] + ' · ' + TASK_STATUS_LABEL[detail.status]),
           el('div', {}, '创建时间　' + new Date(detail.created_at).toLocaleString()),
           el('div', {}, '已完成 ' + detail.completed + ' / ' + detail.total + '　失败 ' + detail.failed),

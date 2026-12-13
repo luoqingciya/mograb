@@ -16,6 +16,8 @@ import {
   ApiError,
   createExport,
   createTask,
+  getBackupSource,
+  saveBackupSource,
   getBook,
   getChapter,
   listBooks,
@@ -25,7 +27,7 @@ import {
 import { el, exportOptions, limitSelect, replace } from '../dom.js';
 import { collection } from './collection.js';
 import { checkFollowNow, setFollowExport, subscribeBook } from '../follow.js';
-import { changeBooks, entry, readerPrefs, saveReader, workKey, position, savePosition } from '../library.js';
+import { changeBooks, chapterMatch, entry, readerPrefs, saveReader, workKey, position, savePosition } from '../library.js';
 import type { View } from './view.js';
 
 export interface ShelfInitialTarget {
@@ -36,7 +38,7 @@ export interface ShelfInitialTarget {
 export interface ShelfViewDeps {
   initial?: ShelfInitialTarget;
   onNotify(message: string, kind?: 'info' | 'error'): void;
-  onAlternate(title: string, source: string): void;
+  onAlternate(book: BookOut): void;
   onGoToTasks(): void;
 }
 
@@ -53,7 +55,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
     else updateFollow?.();
   }
   window.addEventListener('library-change', onChange);
-  let loadedBooks: BookOut[] = [];
+  let editionBooks: Promise<BookOut[]> | undefined;
   let selectedBook: BookOut | null = null;
   let chapters: ChapterSummaryOut[] = [];
   let activeChapter: ChapterDetailOut | null = null;
@@ -74,7 +76,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
     try {
       const allBooks = await listBooks(Number(limit.value));
       if (disposed) return;
-      loadedBooks = allBooks;
+      editionBooks = Number(limit.value) === 500 ? Promise.resolve(allBooks) : undefined;
       shelf.setBooks(allBooks);
       replace(root, shelf.element);
     } catch (error) {
@@ -87,7 +89,12 @@ export function createShelfView(deps: ShelfViewDeps): View {
     }
   }
 
-  async function openBook(bookId: string, chapterId?: string): Promise<void> {
+  async function openBook(bookId: string, chapterId?: string, transfer?: {
+    from: ChapterSummaryOut[];
+    chapter: Pick<ChapterSummaryOut, 'title' | 'index'>;
+  }): Promise<void> {
+    const seq = ++request;
+    detachReader();
     replace(
       root,
       el('h1', {}, '书籍详情'),
@@ -95,19 +102,26 @@ export function createShelfView(deps: ShelfViewDeps): View {
     );
     try {
       const [book, toc] = await Promise.all([getBook(bookId), listChapters(bookId)]);
-      if (disposed) return;
+      if (disposed || seq !== request) return;
       selectedBook = book;
       chapters = toc;
       activeChapter = null;
       chapterFilter = '';
 
-      if (chapterId) {
+      if (transfer) {
+        const matched = chapterMatch(transfer.chapter, transfer.from, toc);
+        if (matched?.has_content) {
+          await loadChapter(bookId, matched.id);
+          return;
+        }
+        deps.onNotify('无法确认对应的已下载章节，请在目录中选择章节。');
+      } else if (chapterId) {
         await loadChapter(bookId, chapterId);
-      } else {
-        renderBookDetail();
+        return;
       }
+      renderBookDetail();
     } catch (error) {
-      if (disposed) return;
+      if (disposed || seq !== request) return;
       deps.onNotify(`打开书籍失败：${formatError(error)}`, 'error');
       await loadShelf();
     }
@@ -126,6 +140,51 @@ export function createShelfView(deps: ShelfViewDeps): View {
       if (!activeChapter) renderBookDetail();
       deps.onNotify(`读取章节失败：${formatError(error)}`, 'error');
     }
+  }
+
+  function editionPicker(book: BookOut, reference?: Pick<ChapterSummaryOut, 'title' | 'index'>) {
+    const switchEdition = el('select', { class: 'input compact', 'aria-label': '切换本地书源' });
+    const label = el('label', { hidden: true }, '本地版本 ', switchEdition);
+    const seq = request;
+    editionBooks ??= listBooks(500);
+    void editionBooks.then(books => {
+      if (disposed || seq !== request) return;
+      const key = workKey(book);
+      const editions = books.filter(candidate => candidate.id !== book.id && workKey(candidate) === key);
+      if (!editions.length) return;
+      replace(switchEdition, el('option', { value: book.id }, book.source_id + '（当前）'),
+        ...editions.map(candidate => el('option', { value: candidate.id },
+          candidate.source_id + ' · ' + candidate.chapter_count + ' 章')));
+      label.hidden = false;
+    }).catch(error => {
+      editionBooks = undefined;
+      console.warn('读取本地版本失败', error);
+    });
+    switchEdition.onchange = () => {
+      const transfer = reference ? { from: chapters, chapter: reference } : undefined;
+      void openBook(switchEdition.value, undefined, transfer);
+    };
+    return label;
+  }
+
+  function backupControls(book: BookOut) {
+    const status = el('span', { class: 'card-meta', role: 'status' });
+    const remove = el('button', { class: 'btn btn-sm', hidden: true, onclick: async () => {
+      remove.disabled = true;
+      try {
+        await saveBackupSource(book.id, null);
+        status.textContent = '未设置备用书源';
+        remove.hidden = true;
+      } catch (error) { status.textContent = formatError(error); }
+      finally { remove.disabled = false; }
+    } }, '移除备用书源');
+    void getBackupSource(book.id).then(({ edition }) => {
+      status.textContent = edition ? '备用书源 · ' + edition.source_id : '未设置备用书源';
+      remove.hidden = !edition;
+      if (edition) status.title = edition.url;
+    }).catch(error => { status.textContent = formatError(error); });
+    return el('div', { class: 'toolbar' }, status, remove,
+      el('button', { class: 'btn btn-sm', onclick: () => deps.onAlternate(book) }, '查找其他书源'));
   }
 
   function renderBookDetail(): void {
@@ -149,12 +208,6 @@ export function createShelfView(deps: ShelfViewDeps): View {
 
     const last = position(book.id);
     const resume = chapters.find(c => c.id === last?.chapter && c.has_content);
-    const key = workKey(book);
-    const editions = loadedBooks.filter(candidate => workKey(candidate) === key);
-    const switchEdition = el('select', { class: 'input compact', 'aria-label': '切换本地书源' },
-      ...editions.map(candidate => el('option', { value: candidate.id, selected: candidate.id === book.id },
-        candidate.source_id + ' · ' + candidate.chapter_count + ' 章')));
-    switchEdition.onchange = () => void openBook(switchEdition.value);
     const follow = el('select', { class: 'input compact', 'aria-label': '自动追更间隔' },
       ...[0, 15, 30, 60, 180, 360, 720, 1440].map(value => el('option', { value },
         value ? (value < 60 ? value + ' 分钟' : value / 60 + ' 小时') : '关闭')));
@@ -350,9 +403,9 @@ export function createShelfView(deps: ShelfViewDeps): View {
       el('h1', {}, book.title),
       el('p', { class: 'hint' }, meta),
       el('div', { class: 'toolbar library-tools' },
-        editions.length > 1 ? el('label', {}, '本地版本 ', switchEdition) : null,
-        '自动追更', follow, followExport, checkNow, result,
-        el('button', { class: 'btn btn-sm', onclick: () => deps.onAlternate(book.title, book.source_id) }, '查找其他书源')),
+        editionPicker(book, resume),
+        '自动追更', follow, followExport, checkNow, result),
+      backupControls(book),
       el('p', { class: 'hint' }, '运行期间按间隔追更，更新成功后可自动导出。已完结书籍会停止追更。'),
       book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
       el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
@@ -475,7 +528,7 @@ export function createShelfView(deps: ShelfViewDeps): View {
     };
     paintBookmark();
     const fontControls = el('div', { class: 'detail-actions reader-controls' },
-      bookmark, theme, spacing,
+      editionPicker(book, ch), bookmark, theme, spacing,
       el('button', { class: 'btn btn-sm', onclick: () => resize(-1), 'aria-label': '减小字号' }, 'A−'),
       size, el('button', { class: 'btn btn-sm', onclick: () => resize(1), 'aria-label': '增大字号' }, 'A+'));
 

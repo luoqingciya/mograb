@@ -144,7 +144,15 @@ pub fn create_router(state: AppState) -> Router {
         .route("/search/local", get(routers::search::search_local))
         // books
         .route("/books", get(routers::books::list_books))
+        .route(
+            "/books/edition-preview",
+            post(routers::books::edition_preview),
+        )
         .route("/books/{book_id}", get(routers::books::get_book))
+        .route(
+            "/books/{book_id}/backup-source",
+            get(routers::books::get_backup_source).put(routers::books::set_backup_source),
+        )
         .route(
             "/books/{book_id}/chapters",
             get(routers::books::list_chapters),
@@ -303,7 +311,7 @@ mod tests {
             .unwrap();
         assert_eq!(ok_resp.status(), StatusCode::OK);
 
-        // /openapi.json 包含 25 条路径
+        // /openapi.json 包含 27 条路径
         let openapi_resp = app
             .clone()
             .oneshot(Request::get("/openapi.json").body(Body::empty()).unwrap())
@@ -315,7 +323,7 @@ mod tests {
             .unwrap();
         let oapi: serde_json::Value = serde_json::from_slice(&oapi_bytes).unwrap();
         let paths_count = oapi["paths"].as_object().unwrap().len();
-        assert_eq!(paths_count, 25);
+        assert_eq!(paths_count, 27);
 
         // 安装、查看、启用/禁用、卸载书源
         let yaml = include_str!("../../../tests/fixtures/example-source/source.yaml");

@@ -69,6 +69,7 @@ mog init --json
 | `mog source disable <SOURCE_ID>` | 禁用书源（不参与默认并发搜索） |
 | `mog source rescan [--json]` | 重新扫描数据目录 `sources/` 并同步到数据库 |
 | `mog source doctor [SOURCE_ID] [--live] [--json]` | 诊断书源配置；加上 `--live` 对目标站点发起在线连通性检测 |
+| `mog source backup <BOOK_ID> [--source <SOURCE_ID> --url <URL> \| --clear] [--json]` | 查看、设置或清除该书的备用书源。设置时校验书名、作者及目录。主源目录可用且有章节下载失败时，仅补齐能唯一对齐的章节。 |
 | `mog source remove <SOURCE_ID> [-y, --yes]` | 卸载已安装书源 |
 
 ---
