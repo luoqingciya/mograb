@@ -1,306 +1,55 @@
 # 持续集成与发布
 
-> 对应[原始规划书](../planning/项目规划书.md)（历史存档，非规范）：§48、§57
-> 工作流：`.github/workflows/ci.yml`、`.github/workflows/release.yml`
+GitHub Actions 的[CI](../../.github/workflows/ci.yml)在向 `main` 推送或开启目标为 `main` 的 PR 时运行。[发布流水线](../../.github/workflows/release.yml)由 `v*` 标签或手动触发开始。
 
----
+## CI 检查
 
-## 1. CI 流程
+| 任务 | 平台与内容 |
+|---|---|
+| Lint & Docs | Ubuntu。Rust 格式、Clippy 和文档内链 |
+| Test | Linux 与 Windows。Cargo 工作区测试、示例书源 lint 及离线测试 |
+| Release Build & Smoke | Ubuntu。发行模式构建和 CLI/API 冒烟测试 |
+| Desktop (tsc) | TypeScript 类型检查、构建、Node 测试 |
+| Desktop Tauri | Ubuntu 22.04 与 Windows。宿主格式、Clippy、测试 |
 
-```
-push / PR → main
-        ↓
-┌──────────────────────────────────────────────────────┐
-│ lint          cargo fmt --check + clippy -D warnings │
-│               + 文档内链校验                           │
-│ test          矩阵：{ubuntu-latest, windows-latest}   │
-│               工作区全部测试 + example-source lint/test│
-│ build-smoke   Release 二进制构建与端到端冒烟            │
-│ desktop       npm ci + tsc + SSE 解析器测试           │
-│ desktop-tauri 矩阵：{ubuntu-22.04, windows-latest}    │
-│               Tauri 宿主 fmt / clippy / test          │
-└──────────────────────────────────────────────────────┘
-```
-
-### 1.1 设计要点
-
-| 决策 | 理由 |
-|------|------|
-| `cargo test --locked` | 强制 `Cargo.lock` 与 `Cargo.toml` 一致 |
-| `desktop` 与 `desktop-tauri` 拆分 | 纯前端 TypeScript 测试无需 WebKitGTK/MSVC；Tauri 宿主编译校验独立跑在 Ubuntu 22.04 + Windows 矩阵上 |
-| 文档内链校验并入 `lint` | 避免文档断链合入 `main` |
-| `concurrency.cancel-in-progress` | 同分支的旧运行自动取消，省额度 |
-
----
-
-## 2. 本地复现 CI
+### 本地复现
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo run --locked --bin mog -- source lint tests/fixtures/example-source/source.yaml
+cargo run --locked --bin mog -- source test tests/fixtures/example-source
 python3 scripts/check_docs.py
 
-# 书源
-for f in tests/fixtures/**/source.yaml; do cargo run --bin mog -- source lint "$f"; done
-cargo run --bin mog -- source test tests/fixtures/example-source
-
-# 桌面端前端（测的是编译产物，所以 build 必须排在 test 前面）
-cd apps/desktop && npm run typecheck && npm run build && npm test && cd -
+(cd apps/desktop && npm ci && npm run typecheck && npm run build && npm test)
+cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
 ```
 
----
+运行 Tauri 宿主检查前先按[开发指南](getting-started.md)安装平台依赖并构建前端。可独立运行纯前端和工作区测试。
 
-## 3. 发布流程
+## 发布流程
 
-### 3.1 版本号
-
-版本号只有一个来源：仓库根的 `VERSION` 文件。三个包构建时都读它。
-
-发版前先改版本号：
+1. 使用 SemVer 版本号，例如 `1.1.0-beta.1`。同步根目录的 `VERSION` 与 `Cargo.toml` 中的 `[workspace.package].version`，以及桌面端的 `src-tauri/Cargo.toml` 和 `tauri.conf.json`。同步两个 `Cargo.lock` 中的 MoGrab 包版本。
+2. 在 [CHANGELOG](../../CHANGELOG.md) 增加该版本标题与用户可见变更。用 `python3 scripts/release.py notes --version 1.1.0-beta.1` 核对提取结果。
+3. 在已推送的 `main` 提交上创建并推送对应 `v` 前缀标签。以下命令展示版本与标签的对应关系。示例标签已发布。
+4. 等待 Verify、四路构建、上传、校验和生成及 Release 创建完成。检查发布状态和下载项。
 
 ```bash
-uv run python scripts/version.py set 1.0.0rc8   # 写进去的是规范化形式
-uv run python scripts/version.py check          # 确认来源唯一、格式合规
+git tag -a v1.1.0-beta.1 -m 'MoGrab 1.1.0-beta.1'
+git push origin v1.1.0-beta.1
+gh release view v1.1.0-beta.1 --json isPrerelease,isDraft,assets
 ```
 
-`set` 会把输入规范化成 PEP 440 的规范形式（`1.0.0.rc3` → `1.0.0rc8`，
-`1.0.0.DEV0` → `1.0.0.dev0`），所以 `VERSION` 里的值就是最终值。
-`check` 验证三件事：VERSION 内容符合 PEP 440、三个包的 `pyproject.toml`
-用的是 dynamic version 且指向同一个文件、源码里没有硬编码的 `__version__`。
+带 `-beta.1`、`-rc.1` 等预发行后缀的 SemVer 会自动发布为 **Pre-release**。手动运行 Release workflow 可指定与当前提交版本一致的 `version`，也可通过 `draft` 生成草稿。
 
-**改完必须强制重装一次**，否则打出来的产物会带旧版本号：
+## 发布产物
 
-```bash
-uv sync --all-packages --group build \
-  --reinstall-package mograb --reinstall-package mograb-cli --reinstall-package mograb-api
-```
+| 平台 | CLI | Desktop |
+|---|---|---|
+| Windows x64 | `mograb-cli-v<版本>-windows-x64.zip` | `mograb-desktop-v<版本>-windows-x64-setup.exe`、`mograb-desktop-v<版本>-windows-x64.zip` |
+| Linux x64 | `mograb-cli-v<版本>-linux-x64.tar.gz` | `mograb-desktop-v<版本>-linux-x64.deb`、`mograb-desktop-v<版本>-linux-x64.rpm` |
 
-原因见下面的「踩过的坑」。`scripts/build.py` 现在会拦这种情况，版本对不上直接
-报错并给出上面这条命令。
-
-改完提交，再打 tag。tag 名要和 VERSION 一致，Release 工作流会用它命名产物。
-
-### 3.2 触发
-
-```bash
-git tag v1.0.0rc8
-git push origin v1.0.0rc8
-```
-
-推 tag 就是发布 —— 工作流会直接建一个**公开**的 Release。
-版本号里带预发布段（`a` / `b` / `rc` / `dev`）时自动标成 **pre-release**，
-不标的话它会被当成正式版挂在 releases 页首，还会被 GitHub 当成 latest。
-
-想要只建 draft 不公开，走 Actions 页面手动触发（Release → Run workflow），
-填版本号并把 `draft` 勾上。手动触发同样校验版本号与 `VERSION` 文件是否一致。
-
-### 3.3 流水线
-
-```
-Verify（质量门禁 + 解析版本属性）
-    ↓
-┌──────────────────────┬──────────────────────┬──────────────────────┐
-│ CLI Windows          │ Desktop Windows      │ CLI Linux            │
-│ PyInstaller onedir   │ backend + Electron   │ PyInstaller onedir   │
-│ → ZIP                │ → ZIP + NSIS         │ → tar.gz             │
-└──────────────────────┴──────────────────────┴──────────────────────┘
-    ↓
-SHA256SUMS.txt
-    ↓
-GitHub Release（预发布版本自动标 prerelease）
-```
-
-`Verify` 会把 `version` 和 `prerelease` 两个属性导出给后面的 job（Tag 中包含 `-` 时自动标为预发布）。
-
-### 3.4 产物清单
-
-以 `1.0.0-rc.9` 为例，统一命名为 `mograb-<component>-v<version>-<os>-<arch>[-setup].<ext>`：
-
-| 产物 | 类型 | 说明 |
-|------|------|------|
-| `mograb-cli-v1.0.0-rc.9-linux-x64.tar.gz` | Linux CLI | 单二进制 `mog`（顶层目录 `mograb-cli/`） |
-| `mograb-cli-v1.0.0-rc.9-windows-x64.zip` | Windows CLI | 单二进制 `mog.exe`（顶层目录 `mograb-cli/`） |
-| `mograb-desktop-v1.0.0-rc.9-linux-x64.deb` | Linux Desktop (DEB) | Debian / Ubuntu 安装包，内置 `mograb-api` |
-| `mograb-desktop-v1.0.0-rc.9-linux-x64.rpm` | Linux Desktop (RPM) | Fedora / RHEL 安装包，内置 `mograb-api` |
-| `mograb-desktop-v1.0.0-rc.9-windows-x64.zip` | Windows Desktop 便携版 | Tauri 单二进制（内嵌 API） |
-| `mograb-desktop-v1.0.0-rc.9-windows-x64-setup.exe` | Windows Desktop 安装包 | NSIS 安装 / 卸载 / 快捷方式 |
-| `SHA256SUMS.txt` | 校验和 | 用于验证下载完整性 |
-
-CLI 产物与 Windows 便携包在 `.github/workflows/release.yml` 打包归档，桌面端安装包与元数据配置位于 `apps/desktop/src-tauri/tauri.conf.json`。
-
-桌面端产物来自 `npx tauri build`，宿主二进制直接链接工作区内的 `mograb-api` 与 `mograb-core`。版本号通过 `--config '{"version":"..."}'` 从 tag 传入，
-不去改 `package.json` —— 改了会让 `package-lock.json` 里的版本对不上。
-
-### 3.5 打包原则
-
-| 原则 | 说明 |
-|------|------|
-| 用户无需安装 Rust 或 Node.js | 原生单二进制随包分发，使用系统 WebView2 / WebKitGTK |
-| Windows 便携模式 | 数据落在程序目录下的 `data/`，升级时可原样保留 |
-| Linux XDG 数据目录 | `.deb`/`.rpm` 安装在只读目录，数据默认落入 `~/.local/share/mograb`（支持 `MOGRAB_HOME`） |
-
----
-
-## 4. 本地构建预演
-
-```bash
-VERSION=$(tr -d '[:space:]' < VERSION)
-
-# 构建 CLI 二进制
-cargo build --release --locked --bin mog
-./target/release/mog --version    # 应输出 mog (MoGrab) $VERSION
-
-# Linux 桌面端（deb + rpm，Tauri 原生打包）
-(cd apps/desktop && npx tauri build --bundles deb,rpm --config "{\"version\":\"$VERSION\"}")
-
-# 提取发布说明
-python3 scripts/release.py notes --version "$VERSION"
-```
-
----
-
-## 5. 待补项
-
-| 项 | 说明 | 关联 |
-|----|------|------|
-| E2E 测试 job | `CLI → API → Task → DB → Export` 全链路 | 见测试策略 |
-| 依赖漏洞扫描 | `pip-audit` 或 GitHub Dependabot | 评估报告 P3-06 |
-| EPUB 规范校验 | 对生成的 EPUB 运行 `epubcheck` | ADR-0003 |
-| 导入边界检查 | 禁止 `mograb.domain` 依赖基础设施、`mograb.export` 依赖 `mograb.network` | ADR-0001 |
-| Desktop lint | 目前只有 tsc 类型检查 + SSE 解析器测试，没有 ESLint | CI |
-| 缓存 CI 产物 | 加速重复构建 | — |
-
----
-
-## 6. 踩过的坑
-
-这几条都是实际踩出来的，改回去会再挂一次。
-
-**`astral-sh/setup-uv` 别用 `@v8` 以上。** 这个仓库从 v8 开始不再打 major tag，
-只有 `v10.2.0` 这种具体版本号。引用 `@v10` 会直接 Not Found，job 在
-"Set up job" 阶段就挂，而且错误信息里看不出原因 —— 表现是多个 job 同时秒失败。
-当前用 `@v7`，这是最后一个有 major tag 的版本。
-
-**Windows runner 上跑 Python 脚本要处理编码。** 控制台默认 cp1252，
-`print` 中文直接抛 `UnicodeEncodeError`。`scripts/_console.py` 里有
-`force_utf8_stdio()`，脚本开头都调用它，新加脚本记得带上
-（只在输出被重定向时改，直接连控制台时不动 —— 那时 CPython 走宽字符 API
-本来就正确）。
-
-**PyInstaller 打出来的 exe 版本号会变成 `0.0.0+unknown`。** 因为它默认不复制
-dist-info，运行时 `importlib.metadata` 找不到包元数据。必须加 `--copy-metadata`。
-
-**Linux 上拍平 PyInstaller 产物会撞名。** 产物固定是 `<distpath>/<name>/`，
-Windows 上目录叫 `mog`、可执行文件叫 `mog.exe`，不冲突；Linux 上两者都是
-`mog`，逐个往外搬时第一个就撞上自己。`scripts/build.py` 的 `flatten_dist()`
-先挪到临时目录再搬，`tests/unit/test_build_script.py` 盯着这段逻辑。
-
-**CI 上的 CLI 输出带 ANSI 颜色，本地不带 —— 断言前必须剥掉。**
-Typer 的 `rich_utils` 里有一句：
-
-```python
-FORCE_TERMINAL = True if getenv("GITHUB_ACTIONS") or getenv("FORCE_COLOR") or getenv("PY_COLORS") else None
-```
-
-CI 里 `GITHUB_ACTIONS` 恒为 true，于是**强制开终端模式**，输出全是转义序列。
-断言 `"─ 选项 ─" in output` 在本地过、在 CI 挂 —— 实际拿到的是
-`─ \x1b[1m选项\x1b[0m ─`。
-
-已经在 `tests/unit/test_localize.py` 上炸过一次。**写涉及 CLI 输出的断言时，
-先剥 ANSI**（那个文件里的 `_plain()`），并且**本地用 `GITHUB_ACTIONS=true` 跑一遍**：
-
-```bash
-GITHUB_ACTIONS=true uv run pytest tests/integration/test_cli.py tests/unit/test_localize.py
-```
-
-**`uvicorn.run` 别传字符串。** `uvicorn.run("mograb_api.main:app", ...)` 靠运行时
-导入，PyInstaller 静态分析看不到，打出来的 exe 启动就报找不到模块。传 app 对象。
-
-**「构建成功」不等于「产物能用」—— 必须真跑一遍。** rc1 发出去的 CLI 和
-桌面端**都是坏的**：SQLAlchemy 按字符串导入驱动包 `aiosqlite`，静态分析看不见，
-于是产物能跑 `--version`、能出 `--help`，一碰数据库就
-`ModuleNotFoundError`。构建、CI、发布三道关全都没拦住，因为都只验「构建成功」。
-
-现在 `scripts/build.py` 构建完会自动跑冒烟测试（`smoke_test()`），
-真的执行产物：验版本号、**数据库读写**、数据目录创建、输出编码；
-后端还会起一次服务并带令牌打一个走数据库的端点 ——
-**`/health` 不碰数据库，光看它通不出结论**。CI 的 `package-smoke` job 和
-Release 工作流都会跑它。
-
-**打包后的 exe 会无视 `PYTHONUTF8` / `PYTHONIOENCODING`。** 实测四种组合
-（含 `PYTHONLEGACYWINDOWSSTDIO=0`）全部无效，它按控制台代码页输出，
-中文 Windows 上就是 GBK。于是 `--json` 产出的不是合法 JSON，管道也乱码。
-**而开发态 `uv run` 是 UTF-8** —— 只有用户拿到的包是坏的，本地测不出来。
-修法是代码里显式设，见 `mograb.console.force_utf8_stdio()`。
-
-**PyInstaller 会漏掉动态导入的模块。** 已经栽过两次，都是同一个坑：
-
-| 漏掉的 | 谁在动态导入 | 表现 |
-|--------|-------------|------|
-| `aiosqlite` | SQLAlchemy 按字符串导入驱动包 | rc1 的 CLI 和桌面端都打不开数据库 |
-| `shellingham.nt` | `importlib.import_module(".{}".format(os.name))` | rc3 的 `mog --install-completion` 直接崩 |
-
-**这类问题的表现很有欺骗性**：`--version`、`--help`、下载、导出全都正常，
-只有碰到那条特定路径才炸 —— 很容易以为包是好的。
-
-判断一个包有没有被打进去**不能看 `_internal/` 里有没有同名目录** ——
-纯 Python 包会被塞进 PYZ，目录里根本不出现。**只能真跑一遍。**
-
-所以 `scripts/build.py` 有两道防线：
-
-1. `HIDDEN_IMPORTS` 里显式列出已知的动态导入目标
-2. 冒烟测试里有一类「**允许非零退出、但绝不能抛异常**」的探测 ——
-   `--show-completion` 在没有可探测父进程的环境里本来就退 1
-   （`Shell not supported.`），但「不可用」和「崩了」是两回事
-
-`tests/unit/test_build_script.py` 的 `TestPackagingCoverage` 逐个确认那些
-已知的动态导入目标都在清单里。**别测「清单有几条」**，那个数字不说明任何事。
-
-**图标「没接上」是同一类静默失败。** PyInstaller 不带 `--icon` 时**不报错**，
-它会塞一个自己的默认图标 —— 产物照样能跑，只是任务栏上不是我们的图标。
-
-所以**「资源段里有没有图标」这个判据没有区分力**，只能比对尺寸集合：
-`assets/icon.ico` 是 `16/24/32/48/64/128/256`，PyInstaller 默认的是
-`16/32/48/256`。`build.py` 的 `_assert_exe_icon()` 干的就是这件事。
-
-桌面端那侧同理，走的是 `apps/desktop/package.json` 的 `win.icon` ——
-Release 工作流会构建它，漏了就得为图标再发一版。
-
-**扫文档别把 `node_modules` 扫进来。** 第一版内链校验用 `rglob('*.md')` 一路扫下去，
-结果报了 521 条断链 —— 全部来自 `apps/desktop/node_modules/` 里第三方包自带的
-README，它们本来就不保证自己的相对链接有效。`scripts/check_docs.py` 里有一份
-`SKIP_DIRS`，新加需要排除的目录时改那里。
-
-**改了 `VERSION` 之后必须强制重装工作区包。** editable 安装的元数据是缓存的：
-`uv sync` 不会因为 `VERSION` 变了就重装，`.dist-info` 里还是旧版本号。
-而 PyInstaller 用 `--copy-metadata` 把那份元数据拷进产物 —— 于是打出来的 exe
-报一个**错误的版本号，而且不报错**。CI 是全新环境所以碰不到，本地反复构建时
-必踩。`scripts/build.py` 的 `verify_metadata_version()` 现在会拦下来并打印
-该执行的重装命令。
-
-**发布说明别用内联 awk 提取。** 原先在 Release 工作流里用 awk 从 CHANGELOG
-切段落，正则里的反斜杠要穿过 YAML → bash → awk 三层转义。少一层就变成
-`^## [?1.0.0rc8]?`，`[` 不再是转义字符而是字符组 —— 于是匹配不到标题，
-`flag` 永远是 0，最后把**整份 CHANGELOG（连版本规划表）**当成发布说明，
-而且不报错。现在走 `scripts/release.py notes`，`re.escape` 过的正则，
-`tests/unit/test_release_script.py` 盯着。
-
-**PEP 440 和 semver 对预发布版本的写法不一样。** Python 侧是 `1.0.0rc0`，
-Node 生态要的是 `1.0.0-rc.0`。项目只有一个 `VERSION` 文件，所以**统一用
-PEP 440**，不去转换：转换只会让产物名和包内版本不一致，而换来的好处有限 ——
-electron-builder 本来就接受 `1.0.0rc0`（它内部用 `parseInt` 切版本号，
-`0rc0` 被截成 `0`，不报错）。
-
-代价是 Windows PE 的 `ProductVersion` 字段：它只能是数值四元组，
-所以 `1.0.0rc0` 会被写成 `1.0.0.0`。**`FileVersion` 字段是对的**（保留 `rc0`），
-在文件属性里能看到。这是 Windows 的固有限制，不是可以绕过的 bug。
-
-**产物里绝不能带 `data/`。** 程序跑起来会在可执行文件旁边建 `data/`
-（数据库、缓存、**API 令牌**）。打包前只要有人跑过一次那个 exe，
-这份数据就会被原样打进发布包 —— `data/token` 是访问令牌，
-**所有装这个包的用户会共用同一个**，鉴权等于没做。
-
-两道防线：`scripts/build.py` 的 `strip_runtime_data()` 在构建收尾时删掉它
-（并打印警告 —— CI 里出现这行日志就说明有人提前跑了 exe），
-`apps/desktop/package.json` 的 `extraResources.filter` 里再排一次 `!data/**`。
+发布附带 `SHA256SUMS.txt`。在产物目录运行 `python3 scripts/release.py verify --dir <目录>` 可检查文件。桌面安装包由 Tauri 构建，二进制内嵌本地 API。发布失败时先查看失败平台和步骤，再区分编译、原生打包与上传。打包入口见[桌面开发说明](../../apps/desktop/README.md)。

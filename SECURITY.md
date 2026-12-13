@@ -12,6 +12,7 @@ MoGrab 当前正式支持 **`1.0.x`** 稳定版本。
 | 版本 | 支持状态 |
 |------|---------|
 | 最新的 `1.0.x` | 支持 |
+| `1.1.0-beta.2` | 预发行测试版本 |
 | `1.0.0rc*` / `1.0.0-rc*`（历史预发布） | 不支持，请升级至正式版 |
 | `0.x`（从未正式发布） | 不支持 |
 
@@ -56,7 +57,7 @@ MoGrab 涉及第三方网络资源、第三方书源、Cookie 与可能的登录
 
 ### 1. 书源不得执行任意代码
 
-> **书源是经过严格校验的配置，不是 Python 插件。**
+> **书源通过声明式配置描述请求和提取规则。**
 
 v1 明确禁止：
 
@@ -79,23 +80,11 @@ v1 明确禁止：
 
 API Server 默认绑定 `127.0.0.1:48721`，不对外网暴露。
 
-> 已知限制：`localhost` 不等于安全。任何本机进程（包括浏览器中的恶意页面）
-> 都可能访问该端口。所以**所有业务端点都要求 `Authorization: Bearer <token>`**
-> —— 令牌自动生成在 `data/token`，浏览器里的页面拿不到它。
-> 回环地址本身**不构成信任边界**，理由见
-> [ADR-0004](docs/architecture/decisions/ADR-0004-local-api-auth.md)。
-> CORS 只是额外一层，不是主要防线。
+API 默认启用认证。业务端点要求 `Authorization: Bearer <token>`，令牌默认写入数据目录的 `token` 文件。修改监听地址或认证配置前，请参阅 [本地 API 鉴权设计](docs/architecture/decisions/ADR-0004-local-api-auth.md) 和 [API 使用说明](docs/api/api-v1.md)。
 
-### 4. 凭据与敏感信息不落日志
+### 4. 请求头脱敏
 
-日志系统对以下字段自动脱敏（替换为 `***`）：
-
-```
-cookie · set-cookie · authorization · proxy-authorization
-x-api-key · api_key · apikey · token · password · secret
-```
-
-脱敏在 structlog 处理器层实现，覆盖嵌套字典。
+日志模块提供 `redact_headers`。调用该函数时，会按不区分大小写的字段名掩码 `Cookie`、`Set-Cookie`、`Authorization`、`Proxy-Authorization`、`X-API-Key`、`api_key`、`apikey`、`token`、`password` 和 `secret`。分享日志前请先检查 URL 参数和消息中的敏感信息。
 
 ### 5. 路径安全
 
@@ -108,28 +97,18 @@ x-api-key · api_key · apikey · token · password · secret
 
 `safe_path` 额外校验结果路径必须位于允许的根目录之下（防穿越）。
 
-### 6. 外部 URL 校验
+### 6. 文件名与本地路径
 
 - 下载目录与导出路径均做规范化，拒绝逃逸
 - 导出文件名经过非法字符与 Windows 保留设备名（`CON` / `PRN` / `LPT1` 等）处理
 
 ### 7. Desktop 安全基线
 
-Electron 配置：
+桌面端使用 Tauri 的 WebView，并在同一进程中运行本地 API。CSP 将网络连接限定在 Tauri IPC 和本机 API 地址，主窗口会校验导航目标。对应配置见 [tauri.conf.json](apps/desktop/src-tauri/tauri.conf.json) 和 [桌面端入口](apps/desktop/src-tauri/src/lib.rs)。
 
-| 配置 | 值 |
-|------|-----|
-| `contextIsolation` | `true` |
-| `nodeIntegration` | `false` |
-| `sandbox` | `true` |
-| CSP `connect-src` | 仅 `http://127.0.0.1:48721` |
-| 渲染进程访问后端 | 仅通过 preload 暴露的最小接口 |
+### 8. 依赖
 
-### 8. 依赖安全
-
-- 优先选择许可证兼容（GPL-3.0-only）的依赖
-- 避免 AGPL 依赖（会给项目带来额外分发义务）
-- 定期检查依赖漏洞（见 `docs/development/ci.md` 待补项）
+依赖来源和锁定版本见 [第三方依赖许可证](THIRD_PARTY_LICENSES.md)，自动检查见 [CI 指南](docs/development/ci.md)。
 
 ---
 
@@ -147,10 +126,13 @@ Electron 配置：
 
 ### 2. Cookie 与登录凭据
 
-若书源需要 Cookie（v1 尚不支持 `permissions.cookies`），
-请理解其会被发送到对应站点。**不要**在书源中硬编码个人账号凭据。
+检查第三方书源时也要查看 `request.cookies` 和请求头。引擎按请求配置发送 Cookie，`permissions.cookies` 用于声明用途。保存或分享书源前应移除个人凭据。
 
-### 3. 抓取行为的合规风险
+### 3. 备份文件
+
+`.mgbak` 含书库正文、书源和本地配置，且未加密。请妥善保管，恢复时使用可信来源的备份。
+
+### 4. 抓取行为的合规风险
 
 MoGrab 仅用于个人学习与研究。使用者需自行遵守目标站点的服务条款、
 `robots.txt` 与所在地区法律法规。详见 [README 使用须知](README.md#使用须知)。

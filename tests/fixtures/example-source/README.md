@@ -3,7 +3,7 @@
 这个目录是 MoGrab Source Specification v1 的参考实现，兼测试数据。它同时是：
 
 1. 规范的活样例 —— 四种能力、条件化 `url_join`、正文清洗都演示到了
-2. fixture 测试的基准（`tests/source/test_example_source.py`）
+2. CLI 离线快照测试的基准
 3. 写新书源时的起步模板，直接拷走改
 
 ## 为什么放在 tests/ 而不是 sources/
@@ -30,9 +30,8 @@ example-source/
 ## 验证
 
 ```bash
-uv run mog source lint tests/fixtures/example-source/source.yaml
-uv run mog source test tests/fixtures/example-source   # 真跑一遍提取
-uv run pytest tests/source -v
+cargo run --locked --bin mog -- source lint tests/fixtures/example-source/source.yaml
+cargo run --locked --bin mog -- source test tests/fixtures/example-source
 ```
 
 `mog source test` 比 `lint` 多查一层：**提取结果是否为空**。
@@ -46,7 +45,7 @@ uv run pytest tests/source -v
 
 `spec_version` 和 `version` 是两个语义不同的字段：前者是规范版本，
 后者是书源自身的语义化版本。别写混，详见
-`docs/source-spec/source-spec-v1.md`。
+[书源规范](../../../docs/source-spec/source-spec-v1.md)。
 
 `homepage` 指向被采集的站点，`repository` 指向书源自己的发布地址
 （不分发就留 `null`）。MoGrab 不做远端版本检查，`repository` 只是给用户

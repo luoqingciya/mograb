@@ -1,21 +1,22 @@
 # CLI 命令完全参考（`mog`）
 
-> 对应版本：MoGrab `1.0.0`（Rust 实现见 [crates/mograb-cli](../../crates/mograb-cli/src/main.rs)）。
+> 对应版本：MoGrab `1.1.0-beta.2`（Rust 实现见 [crates/mograb-cli](../../crates/mograb-cli/src/main.rs)）。
 
 ---
 
 ## 1. 全局选项
 
-以下选项可用于所有子命令前后：
+`-V` 与 `-v` 为全局选项。`--help` 随命令展示用法。
 
 | 选项 | 说明 |
 |------|------|
-| `-V`, `--version` | 输出版本号（例如 `mog (MoGrab) 1.0.0`）并退出 |
+| `-V`, `--version` | 输出版本号（例如 `mog (MoGrab) 1.1.0-beta.2`）并退出 |
 | `-v`, `--verbose` | 输出详细调试日志 |
-| `--json` | 各业务子命令均支持以机器可读的漂亮 JSON 输出（`mog logs` 除外） |
 | `-h`, `--help` | 打印命令或子命令帮助 |
 
 ---
+
+支持 `--json` 的子命令会输出结构化数据。`mog source debug` 和部分 `mog clean` 操作直接输出 JSON。
 
 ## 2. 退出码约定
 
@@ -36,7 +37,7 @@
 ## 3. 子命令一览
 
 ### `mog init` — 初始化数据目录
-创建 `cache/`、`covers/`、`exports/`、`logs/`、`sources/` 目录、SQLite 数据库表与 `token` 令牌文件。幂等可重复运行。
+创建默认配置、`covers/`、`exports/`、`logs/`、`sources/` 目录、SQLite 数据库表与 `token` 令牌文件。幂等可重复运行。
 
 ```bash
 mog init
@@ -49,7 +50,7 @@ mog init --json
 
 | 子命令 | 说明 |
 |--------|------|
-| `mog config init [--force] [--json]` | 在数据目录下生成带注释的默认 `config.toml` |
+| `mog config init [--force]` | 在数据目录下生成带注释的默认 `config.toml` |
 | `mog config path [--json]` | 打印当前生效的根目录、配置文件、数据库、导出、书源、日志路径 |
 | `mog config show [--json]` | 打印合并 `config.toml` 与环境变量覆盖后的最终生效配置 |
 
@@ -69,7 +70,7 @@ mog init --json
 | `mog source enable <SOURCE_ID>` | 启用书源 |
 | `mog source disable <SOURCE_ID>` | 禁用书源（不参与默认并发搜索） |
 | `mog source rescan [--json]` | 重新扫描数据目录 `sources/` 并同步到数据库 |
-| `mog source doctor [SOURCE_ID] [--live] [--json]` | 诊断书源配置；加上 `--live` 对目标站点发起在线连通性检测 |
+| `mog source doctor [SOURCE_ID] [--live] [--json]` | 诊断书源配置；加上 `--live` 对支持搜索的书源发起在线搜索探测 |
 | `mog source backup <BOOK_ID> [--source <SOURCE_ID> --url <URL> \| --clear] [--json]` | 查看、设置或清除该书的备用书源。设置时校验书名、作者及目录。主源目录可用且有章节下载失败时，仅补齐能唯一对齐的章节。 |
 | `mog source remove <SOURCE_ID> [-y, --yes]` | 卸载已安装书源 |
 
@@ -86,7 +87,7 @@ mog search [OPTIONS] <KEYWORD>
 | `<KEYWORD>` | 搜索关键词 |
 | `-s`, `--source <SOURCE_ID>` | 限定只搜指定书源（可多次传入 `-s a -s b`） |
 | `-n`, `--limit <N>` | 最多返回结果数（默认 `20`） |
-| `--json` | 输出 JSON 数组 |
+| `--json` | 输出含 `keyword`、`hits`、`errors` 的 JSON 对象 |
 
 ---
 
@@ -116,8 +117,7 @@ mog download <BOOK_ID> -f txt -o ./out.txt
 mog update <BOOK_ID> [--dry-run] [--json]
 ```
 
-- 默认先拉取远端最新目录与本地三路 diff 后，仅下载新增与缺失章节；
-- 加上 `--dry-run` 只报告待新增/缺失数量而不发起正文下载。
+默认比对远端目录和本地书库，再下载新增、变更或尚无正文的章节。`--dry-run` 只报告目录差异，包括新增、变更、缺失和未变数量。
 
 ---
 
@@ -156,13 +156,13 @@ mog find <KEYWORD> [-b, --book <BOOK_ID>] [-n, --limit 50] [--json]
 
 | 子命令 | 说明 |
 |--------|------|
-| `mog task list [-s, --status <STATUS>] [-n <N>] [--json]` | 列出历史/进行中任务 |
+| `mog task list [-s, --status <STATUS>] [-n, --limit <N>] [--json]` | 列出历史和进行中任务，默认 20 条 |
 | `mog task show <TASK_ID> [--json]` | 查看任务详情及子条目列表 |
 | `mog task pause <TASK_ID> [--json]` | 暂停任务（需运行本地 API 服务） |
 | `mog task resume <TASK_ID> [--json]` | 恢复已暂停任务（需运行本地 API 服务） |
 | `mog task cancel <TASK_ID> [--json]` | 取消任务（需运行本地 API 服务） |
 | `mog task retry <TASK_ID> [--json]` | 重试失败或已取消任务（需运行本地 API 服务） |
-| `mog task watch [TASK_ID] [--json]` | 通过 SSE 持续打印实时进度；指定 ID 时进入终态自动退出 |
+| `mog task watch [TASK_ID] [--json]` | 通过 SSE 打印实时进度。指定 ID 时收到该任务的终态事件后退出 |
 
 ---
 
@@ -170,9 +170,9 @@ mog find <KEYWORD> [-b, --book <BOOK_ID>] [-n, --limit 50] [--json]
 
 | 子命令 | 说明 |
 |--------|------|
-| `mog cache stats [--json]` | 显示当前缓存条目数、已用容量与配额 |
-| `mog cache clear [-y, --yes] [--json]` | 清空全部 HTTP 缓存 |
-| `mog cache clear-source <SOURCE_ID> [-y, --yes] [--json]` | 仅清理某个书源域名的缓存 |
+| `mog cache stats [--purge] [--json]` | 显示当前缓存统计。加上 `--purge` 可先清除过期条目 |
+| `mog cache clear [-y, --yes]` | 清空全部 HTTP 缓存 |
+| `mog cache clear-source <SOURCE_ID>` | 按书源 ID 清理缓存 |
 
 ---
 
@@ -180,9 +180,9 @@ mog find <KEYWORD> [-b, --book <BOOK_ID>] [-n, --limit 50] [--json]
 
 | 子命令 | 说明 |
 |--------|------|
-| `mog server start [-p, --port <PORT>] [-b, --bind <HOST>] [--daemon]` | 启动本地 Axum API 服务 |
+| `mog server start [-p, --port <PORT>] [--host <HOST>] [-b, --background]` | 启动本地 Axum API 服务 |
 | `mog server status [--json]` | 检查本地 API 服务是否在线 |
-| `mog server stop [--json]` | 停止后台守护启动的 API 服务 |
+| `mog server stop` | 停止后台守护启动的 API 服务 |
 | `mog server token [--json]` | 打印（若无则生成）`data/token` 中的 Bearer 令牌 |
 
 ---

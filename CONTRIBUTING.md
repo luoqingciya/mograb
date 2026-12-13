@@ -11,7 +11,7 @@
 - [开发环境](#开发环境)
 - [代码规范](#代码规范)（另有[开发约定与容易踩的坑](docs/development/conventions.md)）
 - [提交与 PR](#提交与-pr)
-- [贡献书源](#贡献书源)
+- [写书源](#写书源)
 - [贡献文档](#贡献文档)
 - [许可证](#许可证)
 
@@ -31,109 +31,34 @@
 | 改进文档 | 修正错误、补充示例、澄清歧义 | 低 |
 | 贡献书源 | 编写并测试新书源 | 中 |
 | 修复缺陷 | 从 `good first issue` 开始 | 中 |
-| 实现功能 | 参考 [开发顺序](docs/architecture/overview.md#开发顺序) | 中高 |
+| 实现功能 | 参考 [架构总览](docs/architecture/overview.md) | 中高 |
 | 架构决策 | 提交 ADR 讨论 | 高 |
-
-**优先事项**：请遵循规划书的开发优先级
-（Source Spec → Domain Model → Parser → HTTP → Storage → Task → Export → API → CLI → Desktop）。
-
-> **不要先开发 Electron UI。** UI 是最容易看到成果、但最难决定核心架构的部分。
-
----
 
 ## 开发环境
 
-### 前置要求
+核心、CLI 和 API 使用 Rust stable 与 Cargo。安装 Rust 的 `rustfmt` 和 `clippy` 组件。桌面端还需要 Node.js 22 和平台构建工具，按 [本地开发指南](docs/development/getting-started.md) 配置。文档检查使用 Python 3 标准库。
 
-| 工具 | 版本 |
-|------|------|
-| Python | ≥ 3.11 |
-| uv | ≥ 0.5 |
-| Node.js | ≥ 20（**仅** Desktop 开发需要） |
-
-### 初始化
+在仓库根目录验证 CLI 和工作区。
 
 ```bash
-git clone https://github.com/<your-fork>/mograb.git
-cd mograb
-
-uv sync --all-packages
-uv run pre-commit install
+cargo run --locked --bin mog -- --version
+cargo test --workspace --locked
 ```
-
-### 验证
-
-```bash
-uv run mog --version
-uv run pytest -q
-uv run ruff check .
-uv run pyright
-```
-
-### 常用命令
-
-```bash
-uv run pytest tests/unit -q                    # 仅单元测试
-uv run pytest -m "not network"                 # 排除需网络的测试
-uv run pytest --cov --cov-report=term-missing  # 覆盖率
-uv run ruff check . --fix                      # lint + 自动修复
-uv run ruff format .                           # 格式化
-```
-
-详见 [开发指南](docs/development/getting-started.md)。
-
----
 
 ## 代码规范
 
-> 约定背后的**理由**，以及**踩过一次不想再踩的坑**（CI 与本地行为不一致、
-> Typer 文案的猴补丁、协作式取消的检查点位置、打包漏模块……），
-> 都在 [开发约定与容易踩的坑](docs/development/conventions.md)。
-> 这份 CONTRIBUTING 只列「必须做什么」。
-
-### 强制要求
-
-| 项 | 要求 |
-|----|------|
-| 类型标注 | 所有公开函数必须有完整标注 |
-| Docstring | 所有 public API 必须有，说明**为什么**而非仅「做什么」 |
-| 文件头 | `# SPDX-License-Identifier: GPL-3.0-only` |
-| 行宽 | 100 字符 |
-| 覆盖率 | 新增功能需附带测试（项目门槛 70%） |
-
-### 架构边界（重要）
-
-`mograb.domain` **只允许**导入 pydantic 与标准库。禁止导入
-httpx / sqlalchemy / fastapi 等基础设施库。
-
-其他边界见[架构总览 §3](docs/architecture/overview.md#边界)。
-
-**禁止的越权示例**：
-
-```python
-# 错误写法：Exporter 直接请求网络
-class MyExporter:
-    async def export(self, book, chapters, target):
-        response = await httpx.get(...)  # 违反边界
-
-
-# 错误写法：Source 直接操作数据库
-class MySourceEngine:
-    async def search(self, source, keyword):
-        await self.book_repo.save(...)  # 违反边界
-```
+Rust 使用 `rustfmt`。沿用现有文件的 SPDX 标识和模块组织。公开接口变更应同步更新用户文档和自动化测试。API、CLI 与桌面端共享核心逻辑，具体职责见 [分层与边界](docs/architecture/overview.md#分层与边界) 和 [开发约定](docs/development/conventions.md)。
 
 ### 提交前自检
 
 ```bash
-uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -q
+cargo fmt --all -- --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+python3 scripts/check_docs.py
 ```
 
-改动过文档的话，再跑一次内链校验 —— 删文件、挪目录都可能留下悬空引用：
-
-```bash
-uv run python scripts/check_docs.py
-```
+涉及桌面端时，加跑 [桌面端检查](docs/development/ci.md)。
 
 ---
 
@@ -200,7 +125,7 @@ docs(spec): 冻结 Source Specification v1
 书源是本项目最重要的产出，但**不进这个仓库** —— 涉及第三方站点的抓取规则
 不适合随主仓库分发。`sources/` 已经在 `.gitignore` 里，是纯本地的开发目录。
 
-要分享书源，直接发 `source.yaml` 文件，或者打包成 `.mgs`（格式见[规范](docs/source-spec/source-spec-v1.md) §11）。
+分享书源时提供 `source.yaml`。格式见 [书源规范](docs/source-spec/source-spec-v1.md#11-分发格式)。
 想在本地留个备份，自己开个私有仓库放着。
 
 ### 目录结构
@@ -234,12 +159,17 @@ sources/<id>/
 
 4. **静态校验**：
    ```bash
-   uv run mog source lint sources/<id>/source.yaml
+   cargo run --locked --bin mog -- source lint sources/my_source/source.yaml
    ```
-   必须输出 `Result: READY`。
+   解决报告中的阻塞问题，再运行离线测试。
 
-5. **跑 fixture 测试**：参考 `tests/source/test_example_source.py` 写一份，
-   然后 `uv run pytest tests/source -v`。
+5. **跑离线快照测试**。参考 [样例夹具](tests/fixtures/example-source/)，将用例写入 `fixtures/cases.yaml`。
+
+   ```bash
+   cargo run --locked --bin mog -- source test sources/my_source
+   ```
+
+   要验证真实响应，可使用 [在线调试流程](docs/source-spec/writing-a-source.md#53-在线调试)。
 
 ### 想给项目提交书源相关代码
 

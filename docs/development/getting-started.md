@@ -10,10 +10,10 @@
 
 | 工具 | 版本 | 说明 |
 |------|------|------|
-| Rust (`rustc` / `cargo`) | ≥ 1.85（支持 `edition = "2024"`） | 附带 `rustfmt` 与 `clippy` |
-| Node.js | ≥ 20 | **仅** Desktop 开发需要 |
+| Rust (`rustc` / `cargo`) | 当前 stable（支持 `edition = "2024"`，同时满足锁定依赖要求） | 附带 `rustfmt` 与 `clippy` |
+| Node.js | 22（CI 使用版本） | **仅** Desktop 开发需要 |
 
-> 最终用户**无需**安装 Rust 或 Node.js —— Release 产出原生单二进制与 Electron 安装包。
+> 最终用户**无需**安装 Rust 或 Node.js —— Release 产出原生单二进制与 Tauri 安装包。
 > 上述工具仅属于开发与构建链路。
 
 ### 1.2 初始化
@@ -29,12 +29,20 @@ pre-commit install              # 安装 Git 钩子（可选）
 ### 1.3 验证环境
 
 ```bash
-cargo run --bin mog -- --version     # mog (MoGrab) 1.0.0
+cargo run --bin mog -- --version     # mog (MoGrab) 1.1.0-beta.2
 cargo run --bin mog -- init          # 建出数据目录，幂等
 cargo test --workspace               # 运行全部单元 / 集成 / CLI 测试
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
+
+### 1.4 桌面端依赖
+
+- Windows 使用 MSVC Rust 工具链、Visual Studio C++ 构建工具和 WebView2。生成 NSIS 安装包使用 `npm run pack`。
+- Ubuntu 22.04 的 CI 安装 `libwebkit2gtk-4.1-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf` 与 `xdg-utils`。打包 RPM 时还安装 `rpm`。
+- Fedora 开发需要 C/C++ 工具链、`pkgconf-pkg-config`、`webkit2gtk4.1-devel`、`gtk3-devel` 及 `librsvg2-devel`。打包 RPM 时还需要 RPM 构建工具。
+
+在 `apps/desktop/` 运行 `npm ci` 安装锁定工具，运行 `npm run dev` 启动开发窗口。检查命令和打包环境见 [CI 与发布](ci.md)。
 
 ---
 
@@ -91,7 +99,7 @@ cargo run --bin mograb-api                                  # 启动（127.0.0.1
 cargo run --bin mog -- server token                         # 打印访问令牌（手工 curl 用）
 ```
 
-接口都要求 `Authorization: Bearer <token>`，令牌在 `data/token`，首次启动时
+业务 API 默认要求 `Authorization: Bearer <token>`，令牌在 `data/token`，首次启动时
 自动生成。CLI 和 Desktop 会自己读，平时不用管；只有手工调接口才需要：
 
 ```bash
@@ -110,9 +118,9 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:48721/api/v1/sources
 | 层 | 位置 | 说明 |
 |----|------|------|
 | 核心库单测 & 集成测 | `crates/mograb-core/src/**` | Schema、Extractor（CSS/XPath/JSONPath/Regex）、Transformer、Cleaner、EPUB/TXT/MD 导出、SQLite 仓储、Task 状态机与模拟 HTTP 端到端下载 |
-| API 集成测 | `crates/mograb-api/src/lib.rs` | `/health`、Bearer 鉴权、24 条 OpenAPI 路径、SSE 事件流、任务状态机与错误码映射 |
+| API 集成测 | `crates/mograb-api/src/lib.rs` | `/health`、Bearer 鉴权、31 条 OpenAPI 路径、SSE 事件流、任务状态机与错误码映射 |
 | CLI 集成测 | `crates/mograb-cli/tests/cli_integration.rs` | 直接执行编译出的 `mog` 二进制，覆盖 exit code、UTF-8 `--json`、`source lint/test/install` |
-| Desktop 测试 | `apps/desktop/test/*.test.mjs` | Tauri 前端 SSE 解析等单元测试 |
+| Desktop 测试 | `apps/desktop/test/*.test.mjs` | Tauri 前端 SSE 解析、主题对比度、书架状态、评分与追更测试 |
 
 ---
 
@@ -156,7 +164,7 @@ release/*    发布准备（可选，通常直接在 main 上打 tag）
 范围：core | source | network | task | storage | content | export | cli | api | desktop | docs
 ```
 
-发版只需同步 `VERSION` 与 `Cargo.toml` 版本号、更新 `CHANGELOG.md` 后打 `v*` tag 推送即可，详情见 [CI 与发布](ci.md)。
+发版需同步版本文件、工作区与 Tauri 配置及锁文件，更新 `CHANGELOG.md` 后推送对应 `v*` 标签，详情见 [CI 与发布](ci.md)。
 
 ---
 

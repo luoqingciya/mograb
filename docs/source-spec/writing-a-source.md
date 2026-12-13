@@ -447,7 +447,7 @@ mog source test sources/my_site
 # 3. 安装到本地数据目录（覆盖已有旧版本加 --force）
 mog source install sources/my_site --force
 
-# 4. 在线体检（实际请求站点首页与搜索接口，更新健康状态为 healthy / degraded / broken）
+# 4. 对支持搜索的已安装书源发起在线搜索探测
 mog source doctor my_site --live
 
 # 5. 小范围实战联调
@@ -459,6 +459,23 @@ mog export --format epub <book_id> # 检验 EPUB 封面与章节输出
 ```
 
 **也可以在桌面端直接安装**：打开 MoGrab Desktop → 左侧「书源」→ 展开「+ 安装 / 更新书源」→ 直接粘贴 `source.yaml` 全文或填写本机 `source.yaml` 路径 → 点击「校验并安装」→ 点击书源卡片上的「体检」即可。
+
+### 5.3 在线调试
+
+桌面端打开「书源」，点击「新建草稿」，或在已安装书源卡片上点击「编辑规则」。修改 YAML 后可先校验，再选择搜索、详情、目录或正文进行联网调试。搜索阶段填入关键词，详情和目录阶段填书籍 URL，正文阶段填章节 URL。可从上一阶段的结果复制 URL。
+
+调试直接读取当前草稿，可在安装前预览请求、响应和提取结果。保存会展示网络与权限变更，便于确认新增域名和请求设置。若规则在编辑期间已被更新，请先重新读取保存版本，再合并自己的改动。
+
+CLI 可对同一份草稿执行四个阶段。将下列示例 URL 替换为目标书源中实际得到的书籍和章节 URL。
+
+```bash
+mog source debug sources/my_site/source.yaml search "关键词"
+mog source debug sources/my_site/source.yaml book "https://www.example.com/book/1001/"
+mog source debug sources/my_site/source.yaml chapters "https://www.example.com/book/1001/"
+mog source debug sources/my_site/source.yaml content "https://www.example.com/book/1001/1.html" --chapter-index 0
+```
+
+在线结果随站点变化。确认规则后，补上离线快照用例可在站点改版时复查提取行为。
 
 ---
 

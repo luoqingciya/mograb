@@ -1,10 +1,10 @@
 # MoGrab Desktop
 
-Tauri v2 桌面客户端（Windows & Linux）。
+MoGrab 的 Windows 和 Linux 桌面客户端。安装、数据目录和操作流程见[用户指南](../../docs/guide/user-guide.md)。
 
 ## 定位
 
-Desktop = **Tauri v2 + 进程内嵌入的 `mograb-api`**（不再依赖 Electron 与独立 sidecar 子进程），UI 层只负责展示与交互，核心业务逻辑完全走本地 API 与 `mograb-core`。
+桌面端使用 Tauri v2 和 TypeScript。Rust 宿主启动或复用本地 `mograb-api`，解析、下载、持久化与导出由 `mograb-core` 提供。
 
 ```
 Tauri WebView (TypeScript ES Modules)
@@ -65,12 +65,14 @@ apps/desktop/
 
 ## 开发与打包
 
+构建需要 Rust stable、Node.js 22 和平台工具。系统依赖与完整检查命令见 [CI 指南](../../docs/development/getting-started.md#14-桌面端依赖)。
+
 ```bash
 cd apps/desktop
-npm install
+npm ci
 npm run typecheck  # 类型检查
 npm run build      # 构建 dist/
-npm test           # SSE 解析器的单元测试
+npm test           # 运行桌面端测试
 npm run dev        # 启动 Tauri 开发窗口（Linux 需先安装 webkit2gtk-4.1 等系统依赖）
 npm run pack       # Windows: 生成 NSIS 安装包
 npm run pack:linux # Linux: 生成 .deb 与 .rpm 安装包
@@ -78,10 +80,12 @@ npm run pack:linux # Linux: 生成 .deb 与 .rpm 安装包
 
 ## 鉴权与安全基线
 
-- API 的每个业务端点均要求 `Authorization: Bearer <token>`。后端在进程内初始化后，通过 `backend_wait` IPC 命令将 `{ baseUrl, token }` 安全递交给前端；SSE 仍通过带请求头的 `fetch` 流式读取。
-- `tauri.conf.json` 启用严格 CSP（仅允许 `'self'`、Tauri IPC 与 `http://127.0.0.1:48721`），并在 Rust 宿主层通过 `on_navigation` 拦截一切外部 URL 跳转。
+- API 的默认要求 `Authorization: Bearer <token>`。后端在进程内初始化后，通过 `backend_wait` IPC 命令将 `{ baseUrl, token }` 安全递交给前端；SSE 仍通过带请求头的 `fetch` 流式读取。
+- `tauri.conf.json` 通过 CSP 限定网络连接地址。Rust 宿主使用 `on_navigation` 校验主窗口导航目标。
 
 ## 已实现页面
+
+Beta 2 更新了深浅主题、分组侧栏、右上角通知与阅读器吸顶工具栏。主题按钮位于侧栏底部。
 
 | 页面 | 功能范围 |
 |------|----------|
@@ -89,9 +93,9 @@ npm run pack:linux # Linux: 生成 .deb 与 .rpm 安装包
 | 书架 (`views/shelf.ts`) | 本地藏书列表与过滤、章节目录、内置正文阅读器（字号调节/翻章）、增量检查更新、下载缺失章节、EPUB/TXT/Markdown 导出 |
 | 全文检索 (`views/find.ts`) | 本地章节正文关键词检索（按书筛选与高亮）、一键跳转至对应章节阅读 |
 | 任务 (`views/tasks.ts`) | 按状态和条数筛选、任务详情与子任务、SSE 实时进度条、暂停/继续/取消/重试控制、近期导出记录 |
-| 书源 (`views/sources.ts`) | 粘贴 YAML / 本机文件路径安装、启用/禁用、单个或批量离线/联网体检、规则查看、按书源清缓存、脚手架生成、静态检查与离线测试、重新扫描与卸载 |
+| 书源 (`views/sources.ts`) | 粘贴 YAML / 本机文件路径安装、启用/禁用、单个或批量离线/联网体检、YAML 编辑、在线调试、按书源清缓存、脚手架生成、静态检查与离线测试、重新扫描与卸载 |
 | 日志 (`views/logs.ts`) | 应用、任务、书源日志末尾查看、筛选和自动跟随 |
-| 设置 (`views/settings.ts`) | 运行模式、路径与生效配置查看、复制令牌、恢复默认配置、`config.toml` 核心参数修改保存、SQLite HTTP 缓存统计与清理 |
+| 设置 (`views/settings.ts`) | 路径与生效配置、API 令牌、缓存清理、追更设置、书库备份恢复、正文清洗 |
 
 ## 书架与追更
 

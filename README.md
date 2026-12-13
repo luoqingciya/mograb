@@ -14,14 +14,16 @@
 自己定一套书源规范，规则只描述"请求什么、从哪取、怎么提取、怎么转换"，
 重试、并发、缓存、调度全部交给程序。
 
-书源是一份 YAML 配置，不是 Python 插件，不允许执行任意代码。表达力换来的是
-可静态检查、可安全分发、可以离线测试。
+书源通过 YAML 声明请求、提取与变换规则。引擎只执行规范定义的操作，支持静态检查和离线测试。
 
 ```yaml
 spec_version: 1
 id: example
+name: 示例书源
 version: 1.0.0
-capabilities: [search, book, chapters, content]
+capabilities: [search, content]
+permissions:
+  network: ["example.com"]
 
 search:
   request: { method: GET, url: "https://example.com/search", query: { q: "{{keyword}}" } }
@@ -39,47 +41,30 @@ content:
     remove: ["script", "style", ".advert"]
 ```
 
-## 现在做到哪了
+完整的四能力配置见[示例书源](tests/fixtures/example-source/README.md)。
 
-版本 `1.0.0`（**正式版**，纯 Rust 工作区 + Tauri v2 跨平台桌面端）。规范已经定下来，**整条链路都通了** ——
-装书源、搜书、下载、增量更新、导出、在已下载的正文里搜关键词（纯本地），
-命令行、本地 API 与 Tauri 2 跨平台桌面端已全部打通。
+## 当前版本
 
-**真实站点跑通过一整本**：`bqgnovels.com` 的书源，完整目录 1453 章，
-端到端下载 **2036 章 / 451 万字**，0 失败，TXT / Markdown / EPUB 三种导出都正常。
+最新 Beta 为 [`v1.1.0-beta.2`](https://github.com/luoqingciya/mograb/releases/tag/v1.1.0-beta.2)，GitHub 标为 **Pre-release**。最新正式版为 [`v1.0.0`](https://github.com/luoqingciya/mograb/releases/tag/v1.0.0)。
 
-当前引擎主要面向 HTML / JSON 直出及遵循 `source-spec-v1` 的站点，
-针对需 JS 渲染、强反爬、GBK 特殊编码或复杂页码规律的站点将随后续书源实践持续完善。
+- Beta 2 更新了深浅主题、页面布局、阅读器工具栏和浮动通知。
+- 桌面端支持书架分类、批量整理、章节书签、阅读进度和本地版本切换。
+- 搜索支持多源聚合、目录对比和按质量评分推荐。已确认的备用书源可补齐能唯一对齐的失败章节。
+- 后台追更支持托盘、系统通知和更新后自动导出。
+- 书源开发支持 YAML 编辑、错误定位、离线夹具验证和在线调试。
+- Desktop 和 CLI 均支持书库备份与恢复，以及阅读和导出时的正文清洗。
 
-```
-规范与领域模型    已冻结
-书源引擎 · 网络层  已实现
-内容管线 · 导出    已实现
-存储 · 任务引擎    已实现
-CLI · API        已实现（含鉴权）
-桌面端（Tauri v2） 已完成（6 大页面全打通）
-```
-
-Rust 工作区单元测试、集成测试、API/CLI 端到端测试与示例书源夹具测试全部通过，Clippy 零告警，CI 全绿。
-
-缺口、里程碑对照和下一步看 **[项目进度](docs/progress.md)** —— 进度信息只在那份文档里维护。
+查看[更新日志](CHANGELOG.md)和[项目进度](docs/progress.md)。
 
 ## 怎么用
 
-三条路用的都是同一套 `mograb-core`，行为和产物完全一致：
+| 入口 | 适用场景 |
+|---|---|
+| Desktop | 日常下载、整理和阅读，管理追更、编辑书源 |
+| `mog` | 命令行与脚本，检查书源、下载、导出、备份或调试 |
+| REST API | 通过 HTTP 查询、调试书源或提交任务，通过 SSE 订阅进度 |
 
-| | 命令行 | 桌面端 (Tauri v2) | 本地 API |
-|---|---|---|---|
-| 搜索书源 | ✅ | ✅ | ✅ |
-| 下载 / 直链抓取 | ✅ | ✅ | ✅ |
-| 任务控制 & 实时进度 | ✅ | ✅（暂停/恢复/取消/重试 + 导出记录） | ✅ |
-| 增量更新 / 导出 | ✅ | ✅ | ✅ |
-| 书架 / 内置阅读器 | ✅ | ✅ | ✅ |
-| 书源管理 & 体检 | ✅ | ✅ | ✅ |
-| 设置 & 缓存清理 | ✅ | ✅ | ✅ |
-| 本地全文搜索 | ✅ | ✅ | ✅ |
-
-喜欢终端、脚本化或自动化场景用命令行（`mog`），日常交互阅读与下载可以直接用桌面端。
+三种入口共享核心引擎。桌面设置、备份恢复和日志同时提供原生 IPC 入口，具体能力见[用户指南](docs/guide/user-guide.md)和[API 文档](docs/api/api-v1.md)。
 
 ### 方式一：用发布包（推荐）
 
@@ -94,7 +79,7 @@ mograb-cli/
 └── data/          ← 首次运行自动创建，也可 `mog init` 显式建出来
 ```
 
-**原生单二进制发布，不需要安装任何运行时或依赖。**
+**CLI 以原生二进制发布，可直接在对应平台运行。**
 整个目录可以拷到 U 盘上带走，`data/` 跟着走。
 
 ### 方式二：从源码跑（开发用）
@@ -136,18 +121,7 @@ cargo test --workspace           # 跑测试
 mog init
 ```
 
-```
-已创建 数据目录 /path/to/data
-  cache    /path/to/data/cache
-  covers   /path/to/data/covers
-  exports  /path/to/data/exports
-  logs     /path/to/data/logs
-  sources  /path/to/data/sources
-  数据库表已建好，API 令牌已就位
-  查看令牌：`mog server token`　生成配置模板：`mog config init`
-```
-
-幂等，可以重复执行。目录结构见 `mog config path`。
+初始化会准备配置、SQLite 数据库、书源目录和 API 令牌。可以重复执行。运行 `mog config path` 查看实际路径。
 
 ### 1. 装一个书源
 
@@ -172,7 +146,7 @@ mog source list
 mog source init my-source          # 脚手架，产物直接能过 lint
 mog source lint my-source          # 只查规则能不能编译
 mog source test my-source          # 用离线快照真跑一遍提取，查结果是否为空
-mog source doctor bqgnovels        # 对着真实站点体检
+mog source doctor bqgnovels --live # 在线搜索探测
 ```
 
 > 从零开始编写第一个书源，推荐阅读手把手教程 **[写书源从入门到实战](docs/source-spec/writing-a-source.md)**。
@@ -206,8 +180,7 @@ mog download --url https://www.bqgnovels.com/book/49907 --source bqgnovels
 本地已有 2036 章 / 4512103 字
 ```
 
-**中断了直接重跑同一条命令**，已下过的章节会跳过（增量 diff 按章节 ID / URL /
-序号三路匹配，站点改版换了链接也能对上）。
+下载中断后可重跑同一条命令。程序会比对本地和远端目录，跳过仍可识别且已有正文的章节。
 
 ### 4. 查书架、读章节
 
@@ -243,11 +216,11 @@ mog export --format epub book_01M4590M0VAKH0ND8G62G8G290
 ```
 
 支持 `txt` / `markdown` / `epub`。输出路径默认按配置里的模板生成，
-也可以用 `--output` 指定。忘了导到哪去了就查任务详情：
+也可以用 `--output` 指定。也可从导出任务中查找路径。先运行 `mog task list`，再将对应任务 ID 赋给 `TASK_ID`。
 
 ```bash
 mog task list                       # 找那条 export_book
-mog task show <task_id>             # 参数里带 path
+mog task show "$TASK_ID"           # 参数里带 path
 ```
 
 ### 6. 在已下载的正文里搜
@@ -261,10 +234,10 @@ mog find 荔枝
 ### 7. 盯着一个任务
 
 `mog download` 是就地跑、跑完就退出。如果是通过 API 或桌面端起的任务，
-或者想另开一个窗口盯着：
+可另开一个窗口查看服务内的任务。用 `mog task list` 获取任务 ID 后，把它赋给 `TASK_ID`。
 
 ```bash
-mog task watch <task_id>     # 盯着一个，进终态自动退出
+mog task watch "$TASK_ID"     # 盯着一个，进终态自动退出
 mog task watch               # 盯着所有，Ctrl+C 停
 ```
 
@@ -275,9 +248,9 @@ task_585c00a1c9474198   download_book   success   2036/2036
 ```
 
 ```bash
-mog task pause <task_id>     # 暂停
-mog task resume <task_id>    # 继续
-mog task cancel <task_id>    # 取消
+mog task pause "$TASK_ID"     # 暂停
+mog task resume "$TASK_ID"    # 继续
+mog task cancel "$TASK_ID"    # 取消
 ```
 
 > 这几条和 `watch` 一样**需要本地 server 在跑**（`mog server start`）——
@@ -285,14 +258,16 @@ mog task cancel <task_id>    # 取消
 
 ### 其它
 
+把书架中的书籍 ID 赋给 `BOOK_ID`，可检查该书更新。
+
 ```bash
-mog update <book_id>              # 增量更新
+mog update "$BOOK_ID"              # 增量更新
 mog cache stats                   # 缓存占用
 mog config show                   # 当前生效的配置
 mog server start                  # 起本地 API
 ```
 
-**除 `mog logs` 外的命令都支持 `--json`**，方便脚本接：
+部分命令支持 `--json`，可用于脚本。可用选项见 [CLI 参考](docs/guide/cli-reference.md)。
 
 ```bash
 mog book --json | jq '.[0].id'
@@ -300,8 +275,7 @@ mog book --json | jq '.[0].id'
 
 ## 数据放在哪
 
-便携式的，所有运行数据都在程序目录下的 `data/` 里，不写系统目录。
-删掉 `data/` 就等于恢复出厂设置，整个程序目录可以直接拷走。
+便携构建通常在可执行文件旁使用 `data/`。Linux 桌面安装包默认使用 `$XDG_DATA_HOME/mograb`，未设置时为 `~/.local/share/mograb`。桌面端可在「设置」查看实际目录，CLI 可运行 `mog config path`。
 
 ```
 <程序目录>/
@@ -316,9 +290,7 @@ mog book --json | jq '.[0].id'
     └── sources/
 ```
 
-开发时从仓库根运行，数据落在 `<仓库根>/data/`。
-
-想改位置就设 `MOGRAB_HOME`。
+从仓库根运行开发构建时使用 `<仓库根>/data/`，可用 `MOGRAB_HOME` 指定其他位置。迁移书库可使用 [备份和恢复](docs/guide/user-guide.md#26-设置备份与正文清洗)。
 
 ## 配置
 
@@ -337,7 +309,6 @@ timeout_ms = 15000
 [cache]
 enabled = true
 max_size = "5GB"
-ttl_seconds = 1800
 
 # 导出到 EPUB 时补的元数据。键是 Dublin Core 元素名，
 # 值支持 {{title}} {{author}} {{source_id}} 等变量。
@@ -360,8 +331,8 @@ subject = "{{author}} 作品"
 HTTPS_PROXY=http://127.0.0.1:7890 mog download --url ... --source ...
 ```
 
-所有配置项都支持环境变量覆盖，前缀 `MOGRAB_`、嵌套用 `__`，
-例如 `MOGRAB_DOWNLOAD__CONCURRENCY=8`、`MOGRAB_SERVER__PORT=9000`。
+标量配置支持环境变量覆盖，前缀 `MOGRAB_`、嵌套用 `__`，
+例如 `MOGRAB_DOWNLOAD__CONCURRENCY=8`、`MOGRAB_SERVER__PORT=9000`。完整配置见[用户指南](docs/guide/user-guide.md#4-配置文件-configtoml-全项参考)。
 
 ## 结构
 
@@ -404,10 +375,10 @@ MoGrab/
 ## 文档
 
 - [文档中心](docs/README.md) —— 按用户、书源作者与开发者分类的全部文档索引
-- [用户使用指南](docs/guide/user-guide.md) —— 安装、桌面端 6 大页面说明、双主题切换、数据目录与 `config.toml` 全项配置
-- [CLI 命令完全参考](docs/guide/cli-reference.md) —— `mog` 全局选项、退出码与全部 14 组子命令详解
-- [写书源从入门到实战教程](docs/source-spec/writing-a-source.md) —— 从抓包、`mog source init` 脚手架、5 套进阶场景到排错速查
-- [项目进度](docs/progress.md) —— **做到哪了、还差什么**，进度只在这里维护
+- [用户使用指南](docs/guide/user-guide.md) —— 安装、桌面端、后台追更、备用书源、备份和配置
+- [CLI 命令完全参考](docs/guide/cli-reference.md) —— `mog` 全局选项、退出码与全部主命令及其参数
+- [写书源从入门到实战教程](docs/source-spec/writing-a-source.md) —— 脚手架、静态检查、离线夹具和在线调试
+- [项目进度](docs/progress.md) —— 当前发布和能力覆盖
 - [架构总览](docs/architecture/overview.md) —— 分层、边界、数据流、技术选型
 - [Source Specification v1](docs/source-spec/source-spec-v1.md) —— 书源规范，最重要的一份
 - [Domain Model v1](docs/domain-model/domain-model-v1.md) —— 领域模型与任务状态机
@@ -430,7 +401,7 @@ MoGrab 是个人工具，不是通用爬虫框架。以下明确不做：
 - 绕过付费墙或访问控制
 - 多用户服务器、移动端、分布式爬虫
 
-**也不内置任何书源。** 书源描述的是针对具体站点的抓取规则，
+发布包不内置第三方网站书源。 书源描述的是针对具体站点的抓取规则，
 随主仓库分发容易让项目被误解成「某个站点的专用工具」，也会把站点改版、
 失效、条款变动带进仓库历史。规范、引擎和工具链在这里，书源由你自己写、自己留。
 

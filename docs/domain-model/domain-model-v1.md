@@ -4,7 +4,7 @@
 > 版本：v1
 > 生效日期：2026-10-04
 > 对应[原始规划书](../planning/项目规划书.md)（历史存档，非规范）：§6、§17、§9
-> Python 映射：`mograb/domain/`
+> 实现见 [Rust 领域模型](../../crates/mograb-core/src/domain/)
 
 ---
 
@@ -17,8 +17,7 @@
 稳定：  Book · Chapter · Source · Task
 ```
 
-领域层**只依赖 pydantic 与标准库**，不得依赖 httpx / sqlalchemy / fastapi。
-这保证了：更换数据库或 HTTP 库时，领域模型与业务逻辑零改动。
+领域层定义 Rust 数据类型、序列化及身份规则。HTTP、数据库和导出实现位于独立模块。下面的字段声明使用伪代码，具体类型见文首链接。
 
 ### 1.2 内部 ID 与来源 ID 分离
 
@@ -26,37 +25,33 @@
 
 | ID 类型 | 字段 | 作用 |
 |---------|------|------|
-| MoGrab 内部 ID | `id` | 主键。ULID，全局唯一且单调递增 |
+| MoGrab 内部 ID | `id` | 主键。带类型前缀的 ULID |
 | 来源站 ID | `source_*_id` | 用于增量更新、去重、回溯来源 |
 
 理由：来源站 ID 可能变更、可能跨站冲突、可能为 URL 形式。
 若作为主键，站点改版会导致本地数据失效。
 
-内部 ID 是 ULID（`mograb.domain.ids`）。选它而不是 `uuid4` 的原因：
-前 48 位是毫秒时间戳，所以**按 ID 排序就等于按创建时间排序** ——
-排查问题时看一串 ID 就能看出先后，不用再去 join 时间字段。
-编码用 Crockford Base32（去掉了 I / L / O / U），26 个字符，
-复制粘贴和口头念都不容易错。
+ULID 使用 26 个 Crockford Base32 字符。前 48 位记录毫秒时间戳，对同一类型的 ID 按字典序排序即可按毫秒分组。同一毫秒创建的 ID 以随机位区分。
 
 带类型前缀的写法是 `new_id("book")` → `book_01J8X2QK...`，
 前缀是为了看日志和翻数据库时一眼能认出对象类型。
 
 ### 1.3 严格模式
 
-所有领域模型使用 `extra="forbid"`。未知字段导致校验失败，
-避免上游拼写错误被静默吞掉。
+书源规则通过 Serde 的结构校验拒绝未知字段，再检查能力、版本和权限。书籍、章节及任务的序列化结构见相应 Rust 类型。
 
 ---
 
 ## 2. Source
 
-```python
+```text
 class SourceSpec:
     spec_version: int  # 规范版本（v1 = 1）
     id: str
     name: str
     version: str  # 书源自身语义化版本
     homepage: str | None
+    repository: str | None
     description: str | None
     license: str | None
     authors: list[str]
@@ -81,8 +76,8 @@ class SourceSpec:
 
 ### 2.1 能力判断
 
-```python
-source.supports(SourceCapability.SEARCH) -> bool
+```text
+source.supports(SourceCapability::Search) -> bool
 ```
 
 Core **不得假定**能力存在。未声明能力时调用对应方法抛 `SourceUnsupportedError`。
@@ -93,7 +88,7 @@ Core **不得假定**能力存在。未声明能力时调用对应方法抛 `Sou
 「装没装、启没启用、体检什么结果、从哪个版本升上来的」属于 MoGrab 自己的记账，
 放在 `InstalledSource` 里：
 
-```python
+```text
 class InstalledSource:
     spec: SourceSpec
     enabled: bool
@@ -112,7 +107,7 @@ class InstalledSource:
 
 ## 3. Book
 
-```python
+```text
 class Book:
     # --- 标识 ---
     id: str  # MoGrab 内部 ID（ULID）
@@ -200,7 +195,7 @@ class Book:
 
 ## 4. Chapter
 
-```python
+```text
 class Chapter:
     # --- 标识 ---
     id: str  # MoGrab 内部 ID
@@ -244,7 +239,7 @@ class Chapter:
 
 因此 `compute_chapter_diff` 使用**候选键集合求交集**：
 
-```python
+```text
 # 本地章节的候选键
 {"sid:c1", "url:https://example.com/book/1001/chapter/1"}
 
@@ -254,7 +249,9 @@ class Chapter:
 # 交集非空 → 匹配成功
 ```
 
-这使 diff 对「ID 可用性变化」保持鲁棒。
+来源 ID 缺失时，仍可通过 URL 识别已入库章节。
+
+跨源补章使用独立的匹配流程。备用版本须由用户确认，当主源目录可读取但单章下载失败时，才用书名、作者、章节位置和标题检查候选。成功补齐时保留原书和原章节身份。
 
 ### 4.3 URL 规范化
 
@@ -263,7 +260,7 @@ class Chapter:
 - 协议与主机小写化，去除默认端口（`:80` / `:443`）
 - 移除 fragment
 - 移除追踪参数（`utm_*` / `from` / `ref` / `share` / `spm` / `sid` / `t` 等）
-- query 参数按 key 排序（顺序无关）
+- query 参数按键和值排序（顺序无关）
 - 去除路径尾部多余斜杠（保留根路径 `/`）
 
 ```
@@ -286,12 +283,12 @@ class Chapter:
 
 ## 5. Task
 
-```python
+```text
 class Task:
     id: str
     type: TaskType
     status: TaskStatus
-    priority: int  # 0–100
+    priority: int
 
     source_id: str | None
     book_id: str | None
@@ -303,6 +300,7 @@ class Task:
     max_retries: int
 
     resume_cursor: int | None  # 断点续传
+    params: dict[str, Any]
 
     error_code: str | None
     error_message: str | None
@@ -327,7 +325,7 @@ CANCELLED → ∅（终态）
 ```
 
 **唯一合法变更入口**：`Task.transition_to(status)`。
-非法转移抛 `InvalidTaskTransitionError`。
+非法转移返回 `TASK_INVALID_TRANSITION`。重复设置同一状态允许执行。
 
 **终态不可逆**：重试通过创建**新任务**实现（`TaskManager.retry`），
 而非复活旧任务。这保证任务历史的不可篡改性。
@@ -342,10 +340,6 @@ CANCELLED → ∅（终态）
   （`DownloadScheduler` 的 `should_stop`，在拿到并发信号量之后、发请求之前
   检查）。所以取消后可能还有几章正在途中的会跑完 —— 但**不会**再发起新的请求
 
-> 这条是补上的。原先只有 `TaskRunner` 在**进入 handler 之前**检查一次标志，
-> 而下载一跑就是几十分钟 —— `mog task cancel` 于是返回成功、状态也变成
-> `CANCELLED`，下载却照跑不误。属于「静默地做错事」。
-
 ### 5.2 TaskType
 
 | 值 | 说明 |
@@ -359,7 +353,7 @@ CANCELLED → ∅（终态）
 
 任务下的单个工作单元（通常是一章）：
 
-```python
+```text
 class TaskItem:
     id: str
     task_id: str
@@ -380,7 +374,7 @@ class TaskItem:
 
 ## 6. ExportRecord
 
-```python
+```text
 class ExportRecord:
     id: str
     book_id: str
@@ -393,10 +387,7 @@ class ExportRecord:
     finished_at: datetime | None
 ```
 
-导出是**异步作业**（API v1 §4.7）：创建时返回 id，之后查状态。
-所以这条记录要能表达「排队中 → 进行中 → 完成/失败」的整个过程，
-而不只是一条历史流水。`path` 在作业完成前拿不到 —— 这正是当初把导出
-裁决成异步的原因之一。
+通过 API 提交导出时会返回作业记录，可用其 ID 查询排队、运行或终态结果。成功后可读取 `path` 和 `size_bytes`。具体用法见 [API v1](../api/api-v1.md#5-任务与导出)。
 
 `is_terminal` 判断是否已结束（成功或失败）。
 
@@ -416,77 +407,36 @@ class ExportRecord:
 | `HealthStatus` | `healthy` `degraded` `broken` `unsupported` `unknown` |
 | `ChapterChangeKind` | `new` `changed` `missing` `unchanged` |
 
-所有枚举均为 `str` 子类，可直接序列化到 JSON / SQLite / API。
+Rust 枚举以表中的字符串序列化到 JSON 和 SQLite。
 
 ---
 
-## 8. 错误层次
+## 8. 错误模型
 
-```
-MoGrabError                       code: MOGRAB_ERROR
-├── ConfigError                   CONFIG_ERROR
-├── AuthError                     AUTH_REQUIRED            仅 API 层使用
-├── SourceError                   SOURCE_ERROR
-│   ├── SourceSchemaError         SOURCE_SCHEMA_ERROR      立即失败，不重试
-│   ├── SourceExecutionError      SOURCE_EXECUTION_ERROR   站点结构变化
-│   ├── SourceUnsupportedError    SOURCE_UNSUPPORTED_ERROR
-│   └── SourceNotFoundError       SOURCE_NOT_FOUND
-├── NetworkError                  NETWORK_ERROR            retryable=True
-│   ├── TimeoutError_             NETWORK_TIMEOUT
-│   ├── RateLimitedError          NETWORK_RATE_LIMITED     携带 retry_after
-│   └── HttpStatusError           NETWORK_HTTP_STATUS      5xx/429 可重试
-├── ParseError                    PARSE_ERROR              不自动重试
-├── ContentValidationError        CONTENT_VALIDATION_ERROR 不自动重试
-├── TaskError                     TASK_ERROR
-│   ├── TaskNotFoundError         TASK_NOT_FOUND
-│   ├── TaskParameterError        TASK_PARAMETER_ERROR      建任务参数不成立
-│   ├── InvalidTaskTransitionError TASK_INVALID_TRANSITION
-│   └── TaskCancelledError        TASK_CANCELLED
-├── StorageError                  STORAGE_ERROR
-│   └── EntityNotFoundError       STORAGE_NOT_FOUND
-└── ExportError                   EXPORT_ERROR
-    └── UnsafePathError           EXPORT_UNSAFE_PATH
-```
+[MoGrabError](../../crates/mograb-core/src/errors.rs)是 Rust 枚举，每个变体提供机器可读的 `code`、面向使用者的 `message` 和可扩展的 `details`。例如书源结构错误用 `SOURCE_SCHEMA_ERROR`，任务状态转移错误用 `TASK_INVALID_TRANSITION`。HTTP 状态码由 [API 映射](../../crates/mograb-api/src/errors.rs)决定。
 
-### 8.1 `retryable` 属性
+### 8.1 重试判定
 
-每个错误类携带 `retryable: bool`，由 `RetryPolicy` 直接读取。
-**避免在重试策略中散落 `isinstance` 判断**—— 这是刻意加的补充，原始规划书没提。
+`retryable()` 对网络连接错误、超时和限流返回真。HTTP 响应错误仅在 429 或 5xx 时可重试。限流错误可以附带等待时间。书源结构、提取和正文校验错误默认不进入网络重试。
 
-| 错误 | retryable |
-|------|-----------|
-| `NetworkError` 及其子类 | `True` |
-| `HttpStatusError`（5xx / 429） | `True` |
-| `HttpStatusError`（4xx） | `False` |
-| `ParseError` | `False` |
-| `ContentValidationError` | `False` |
-| `SourceSchemaError` | `False` |
-| `AuthError` | `False` |
-
-### 8.2 错误 → API 响应
+### 8.2 错误响应
 
 ```json
 {
-  "code": "SOURCE_PARSE_FAILED",
-  "message": "...",
+  "code": "SOURCE_SCHEMA_ERROR",
+  "message": "书源规则校验失败",
   "details": {}
 }
 ```
 
-HTTP 状态码映射见 [`api-v1.md`](../api/api-v1.md) §5.1。
-
-> 映射表靠 `isinstance` **顺序匹配**，取第一个命中的类型，所以子类必须排在
-> 父类前面（例如 `TaskParameterError` 在 `TaskError` 之前）。顺序错了不会报错，
-> 只是状态码静默变错 —— `tests/unit/test_error_mapping.py` 把这条规则钉住了。
-
----
+常见状态码和调用方法见 [API 错误响应](../api/api-v1.md#7-错误响应)。
 
 ## 9. 变更政策
 
 | 变更 | 处理 |
 |------|------|
 | 新增可选字段 | 兼容，记录于 minor |
-| 新增枚举值 | 需确认所有 `match` 语句有 default 分支 |
+| 新增枚举值 | 检查 Rust 匹配、持久化和 API 客户端兼容性 |
 | 修改字段语义 | **破坏性**，需同步更新本文档与 Storage schema |
 | 删除字段 | **破坏性** |
 | 新增错误类型 | 兼容，但需同步 API 错误映射 |

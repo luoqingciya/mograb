@@ -32,7 +32,7 @@ MoGrab 不追求兼容 Legado 的历史书源，而是建立一套**干净、严
 
 ### 1.1 安全底线（不可协商）
 
-> **书源不是 Python 插件，不允许执行任意代码。**
+> **书源使用声明式配置，引擎执行预定义的操作。**
 
 v1 不支持脚本、表达式求值、模板函数调用。所有能力必须由固定的算子组合表达。
 这一约束牺牲了表达力，但换来了可静态分析、可安全分发、可离线测试的生态基础。
@@ -541,7 +541,7 @@ permissions:
 | 权限 | v1 策略 |
 |------|---------|
 | `network` | **必需**。域名白名单，Linter 会校验所有请求 URL 的域名都在白名单内 |
-| `cookies` | 固定 `false` |
+| `cookies` | 默认 `false`，可用于声明 Cookie 用途。运行时按 `request.cookies` 生成请求头，目前该声明字段不控制发送 |
 | `filesystem` | 固定 `false`。声明为 `true` 直接拒绝加载 |
 | `script` | 固定 `false`。声明为 `true` 直接拒绝加载 |
 
@@ -554,8 +554,8 @@ permissions:
 ```
 YAML
  ↓ 读取
-原始 dict
- ↓ Pydantic 结构校验（字段 / 类型 / 版本 / 能力一致性 / 权限）
+解析后的 YAML 值
+ ↓ Rust/Serde 结构校验（字段 / 类型 / 版本 / 能力一致性 / 权限）
 SourceSpec
  ↓ 语义校验（选择器可编译 / 模板变量已声明 / 域名白名单 / clean 覆盖）
 LintReport
@@ -586,7 +586,7 @@ Compiled Source
 | `WARNING` | 可能存在问题，但可运行 | 否 |
 | `INFO` | 提示性信息 | 否 |
 
-CLI 输出 `Result: READY`（无 ERROR）或 `Result: BROKEN`。
+CLI 在规则通过时显示 `PASS`，并列出警告数。可用 `--json` 读取诊断。桌面编辑器可定位已知行列或匹配字段，并使用当前草稿验证四个能力。操作见 [在线调试教程](writing-a-source.md#53-在线调试)。
 
 ---
 
@@ -595,13 +595,13 @@ CLI 输出 `Result: READY`（无 ERROR）或 `Result: BROKEN`。
 ```yaml
 spec_version: 1
 engine_min_version: 0.1.0
-engine_max_version: "1.0.0"
+engine_max_version: "2.0.0"
 ```
 
 Core 加载书源时依次检查：
 
 1. **Spec 版本**：`spec_version` 必须等于引擎支持的版本
-2. **引擎兼容性**：引擎版本必须落在 `[engine_min_version, engine_max_version)` 区间
+2. **引擎兼容性**：如声明边界，引擎版本必须落在 `[engine_min_version, engine_max_version)` 区间
 
 任一不满足抛 `SourceUnsupportedError`，**不静默降级解析**。
 
@@ -614,7 +614,7 @@ Core 加载书源时依次检查：
 
 ### 11.1 v1（当前）
 
-裸 `.yaml` 文件。用户直接放置或通过 Registry 安装。
+使用单份 `source.yaml` 分享和安装。可在桌面「书源」粘贴原文、填写本机文件路径，或使用 `mog source install`。
 
 ### 11.2 规划中（`.mgs`）
 
@@ -626,7 +626,7 @@ my-source-1.0.0.mgs   (ZIP)
 └── assets/
 ```
 
-`.mgs` 尚未实现。第一阶段仅支持裸 `.yaml`。
+`.mgs` 尚未实现。当前 CLI 也接受可解析为同一规则结构的 JSON 文件。
 
 ---
 

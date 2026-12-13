@@ -1,34 +1,31 @@
 # MoGrab 文档中心
 
-欢迎查阅 MoGrab `1.0.0` 文档。下面按使用角色列出全部文档入口，点击链接即可直达。
+当前文档覆盖 **MoGrab 1.1.0-beta.2**，适用于 Windows x64 和 Linux x64。可在 [Beta 发布页](https://github.com/luoqingciya/mograb/releases/tag/v1.1.0-beta.2)下载预发行产物。
 
----
+## 使用 MoGrab
 
-## 快速上手（用户向）
+- [用户指南](guide/user-guide.md)涵盖安装、书架和阅读、后台追更、换源、备份恢复及配置。
+- [CLI 命令参考](guide/cli-reference.md)列出命令、参数、退出码和示例。
+- [桌面客户端说明](../apps/desktop/README.md)包含功能入口和构建步骤。
 
-- [用户使用指南](guide/user-guide.md) —— 安装包选择、Tauri v2 桌面端 6 大页面操作说明、双主题切换、便携模式与 `config.toml` 全项配置参考
-- [CLI 命令完全参考](guide/cli-reference.md) —— `mog` 全局选项、退出码与全部 14 组子命令参数及示例
-- [安全政策](../SECURITY.md) —— `1.0.x` 正式版安全支持范围与漏洞私密报告指引
+## 编写书源
 
-## 写书源（规则作者必读）
+- [书源开发教程](source-spec/writing-a-source.md)涵盖脚手架、离线测试、编辑器、在线调试和排错。
+- [Source Specification v1](source-spec/source-spec-v1.md)定义 YAML 结构、提取与变换语义和权限。
+- [示例书源及离线夹具](../tests/fixtures/example-source/README.md)提供四种书源能力的参考文件。
 
-- **[写书源从入门到实战教程](source-spec/writing-a-source.md)** —— 从脚手架生成（`mog source init`）、抓包、逐块编写规则、5 套进阶场景 Cookbook（JSON API / POST / 分页倒序 / GBK / 广告清理）、离线测试验收闭环到常见报错排错
-- [Source Specification v1](source-spec/source-spec-v1.md) —— 已冻结的完整书源 DSL 规范，涵盖严格校验、提取器语义、Transform 执行顺序与安全边界
-- [官方参考示例书源](../tests/fixtures/example-source/README.md) —— 内置在仓库测试中的标准四能力示例与快照夹具
+## 开发与集成
 
-## 系统规范与架构（贡献者向）
+- [架构总览](architecture/overview.md)描述 Core、CLI、API 和 Desktop 的边界与数据流。
+- [API v1](api/api-v1.md)列出 REST 路由、鉴权、在线调试及 SSE。
+- [Domain Model v1](domain-model/domain-model-v1.md)与 [Storage v1](storage/storage-v1.md)描述领域模型、持久化与迁移。
+- [开发环境](development/getting-started.md)、[开发约定](development/conventions.md)和 [CI 与发布](development/ci.md)说明本地构建与维护。
+- [贡献指南](../CONTRIBUTING.md)说明本地验证和提交规范。
+- [第三方依赖和许可证](../THIRD_PARTY_LICENSES.md)列出主要组件及锁文件。
+- [安全政策](../SECURITY.md)介绍使用风险和漏洞报告入口。
 
-- [架构总览](architecture/overview.md) —— Core / API / CLI / Tauri Desktop 四层架构、依赖流向与关键技术选型
-- [Domain Model v1](domain-model/domain-model-v1.md) —— Book / Chapter / Source / Task 实体与任务状态机
-- [Storage v1](storage/storage-v1.md) —— SQLite WAL 表结构、索引与迁移约定
-- [API v1](api/api-v1.md) —— REST API（24 条路由）、Bearer 鉴权与 SSE 任务事件流契约
-- [架构决策记录 (ADR)](architecture/decisions/README.md) —— 仓库布局、书源版本字段、Rust 解析与 EPUB 选型、本地 API 鉴权决策
+## 版本与历史
 
-## 开发、CI 与项目历史
-
-- [开发环境搭建](development/getting-started.md) —— Rust 工具链、Tauri 构建依赖、本地运行与提交流程
-- [开发约定与常见坑点](development/conventions.md) —— 工程约定、文档内链校验与历史踩坑记录
-- [CI 与发布流水线](development/ci.md) —— GitHub Actions CI/Release 工作流与跨平台打包产物规范
-- [项目进度](progress.md) —— 质量指标、里程碑状态与进度唯一出处
-- [更新日志](../CHANGELOG.md) —— 从 `1.0.0rc0` 到 `1.0.0` 正式版的完整变更历史
-- [规划评估报告](evaluation/规划评估报告.md) / [原始规划书](planning/项目规划书.md) —— 历史设计评估与溯源存档（非当前实现规范）
+- [项目进度](progress.md)列出当前发布及近期里程碑。
+- [更新日志](../CHANGELOG.md)记录各版本变更。
+- [架构决策](architecture/decisions/README.md)、[原始规划](planning/项目规划书.md)及[规划评估](evaluation/规划评估报告.md)保留历史背景。
