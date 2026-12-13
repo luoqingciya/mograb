@@ -190,15 +190,28 @@ impl TaskHandler for DownloadHandler {
             ));
         }
 
-        if task.task_type == TaskType::DownloadBook
+        let export_pending = task
+            .params
+            .get("auto_export_pending")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let should_export = match task.task_type {
+            TaskType::DownloadBook => true,
+            TaskType::UpdateBook => report.failed == 0 && (report.downloaded > 0 || export_pending),
+            _ => false,
+        };
+        if should_export
             && task.params.get("auto_export").and_then(Value::as_bool) == Some(true)
             && !cancel.is_cancelled()
         {
+            task.params
+                .insert("auto_export_pending".into(), Value::Bool(true));
             ExportHandler {
                 shared: Arc::clone(&self.shared),
             }
             .handle(task, cancel)
             .await?;
+            task.params.remove("auto_export_pending");
         }
 
         Ok(())
@@ -241,11 +254,19 @@ impl TaskHandler for ExportHandler {
         )?;
 
         let explicit_target = task.params.get("target").and_then(|v| v.as_str());
-        let target = self.shared.resolve_export_target(
+        let mut target = self.shared.resolve_export_target(
             &book,
             explicit_target,
             Some(exporter.format().as_str()),
         );
+        if task.task_type == TaskType::UpdateBook
+            && explicit_target.is_none_or(|path| path.trim().is_empty())
+            && let Some(name) = target.file_name()
+        {
+            // Editions sharing a title and author must keep separate exports.
+            let book_dir = crate::export::base::sanitize_component(&book.id);
+            target = target.with_file_name("追更").join(book_dir).join(name);
+        }
 
         let export_id = task
             .params
@@ -275,7 +296,27 @@ impl TaskHandler for ExportHandler {
             for chapter in &mut chapters {
                 filter.chapter(chapter)?;
             }
-            exporter.export(&book, &chapters, &target).await
+            if task.task_type != TaskType::UpdateBook {
+                return exporter.export(&book, &chapters, &target).await;
+            }
+
+            // Keep the previous export readable until its replacement is complete.
+            let parent = target
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let prepare = || -> std::io::Result<tempfile::TempPath> {
+                std::fs::create_dir_all(parent)?;
+                Ok(tempfile::NamedTempFile::new_in(parent)?.into_temp_path())
+            };
+            let staged =
+                prepare().map_err(|err| MoGrabError::export(err.to_string(), json!({})))?;
+            let mut result = exporter.export(&book, &chapters, &staged).await?;
+            staged
+                .persist(&target)
+                .map_err(|err| MoGrabError::export(err.to_string(), json!({})))?;
+            result.path = target.clone();
+            Ok(result)
         }
         .await;
         match result {
@@ -693,6 +734,50 @@ mod tests {
         assert!(target.is_file());
         assert!(task.params.contains_key("export_id"));
         let book_id = task.book_id.unwrap();
+
+        // An update should regenerate the requested export after missing
+        // chapters have been downloaded and skip it on a subsequent no-op.
+        app.chapters.delete_by_book(&book_id).await.unwrap();
+        let book = app.books.get(&book_id).await.unwrap().unwrap();
+        let normal_target = app.resolve_export_target(&book, None, Some("epub"));
+        let update_target = normal_target
+            .with_file_name("追更")
+            .join(&book_id)
+            .join(normal_target.file_name().unwrap());
+        std::fs::create_dir_all(update_target.parent().unwrap()).unwrap();
+        std::fs::write(&update_target, "previous export").unwrap();
+        let update_params = Map::from_iter([
+            ("auto_export".into(), Value::Bool(true)),
+            ("format".into(), Value::String("epub".into())),
+        ]);
+        let update_task = app
+            .run_task(
+                TaskType::UpdateBook,
+                Some(book_id.clone()),
+                None,
+                update_params.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(update_task.status, TaskStatus::Success);
+        assert_eq!(update_task.completed, 3);
+        assert!(std::fs::read(&update_target).unwrap().starts_with(b"PK"));
+
+        std::fs::remove_file(&update_target).unwrap();
+        let noop = app
+            .run_task(
+                TaskType::UpdateBook,
+                Some(book_id.clone()),
+                None,
+                update_params,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(noop.status, TaskStatus::Success);
+        assert_eq!(noop.completed, 0);
+        assert!(!update_target.exists());
 
         let mut exp_params = Map::new();
         exp_params.insert("format".into(), Value::String("epub".into()));

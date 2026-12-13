@@ -12,6 +12,7 @@ import {
   resolveTheme,
 } from '../shared/theme.js';
 import { openLibrary, syncLibrary } from './library.js';
+import { restoreBackgroundPreference } from './background.js';
 import { startFollow } from './follow.js';
 import { ApiError, configure, createTask, getAppInfo, libraryState } from './api.js';
 import { el, replace, requireElement } from './dom.js';
@@ -307,6 +308,7 @@ async function bootstrap(): Promise<void> {
     try { await syncLibrary(libraryState); }
     catch (error) { notify('阅读偏好同步失败：' + String(error), 'error'); }
     startFollow(notify);
+    void restoreBackgroundPreference().catch(error => console.warn('托盘偏好恢复失败', error));
   } catch (error) {
     notify('无法加载本地书架偏好：' + String(error), 'error');
   }

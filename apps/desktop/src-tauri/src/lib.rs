@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MoGrab Desktop (Tauri v2) 宿主入口 —— 进程内拉起并管理 `mograb-api`。
 
+mod background;
 mod library;
 use mograb_api::AppState;
 use mograb_core::config::{AppSettings, ensure_token, get_paths, is_frozen, load_settings};
@@ -542,7 +543,12 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(runtime)
+        .manage(background::Background::default())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            background::close_to_tray,
+            background::tray_available,
+            background::follow_notification,
             library::library_state,
             library::cleaning_rules,
             library::preview_cleaning,
@@ -558,14 +564,18 @@ pub fn run() {
             clear_http_cache
         ])
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("MoGrab")
-                .inner_size(1180.0, 780.0)
-                .min_inner_size(900.0, 600.0)
-                .background_color(Color(0x11, 0x14, 0x1b, 0xff))
-                .on_navigation(is_allowed_nav)
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("MoGrab")
+                    .inner_size(1180.0, 780.0)
+                    .min_inner_size(900.0, 600.0)
+                    .background_color(Color(0x11, 0x14, 0x1b, 0xff))
+                    .on_navigation(is_allowed_nav)
+                    .build()?;
 
+            if let Err(error) = background::setup(app, &window) {
+                warn!("系统托盘不可用: {error}");
+            }
             let rt = Arc::clone(&runtime_for_setup);
             tauri::async_runtime::spawn(async move {
                 let _ = ensure_backend(&rt).await;

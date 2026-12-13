@@ -360,3 +360,7 @@ export const createBackup = (file: string) =>
   invokeTauri<{ books: number; chapters: number; sources: number }>('create_backup', { file });
 export const restoreBackup = (file: string) => invokeTauri<string>('restore_backup', { file });
 export const resetLibrary = () => invokeTauri<void>('reset_library');
+
+export const trayAvailable = () => invokeTauri<boolean>('tray_available');
+export const setCloseToTray = (enabled: boolean) => invokeTauri<boolean>('close_to_tray', { enabled });
+export const followNotification = (message: string) => invokeTauri<void>('follow_notification', { message });
