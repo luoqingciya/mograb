@@ -26,16 +26,13 @@ pub async fn close_to_tray(app: AppHandle, enabled: bool) -> bool {
 
 #[tauri::command]
 pub async fn tray_available(app: AppHandle) -> bool {
-    if app.tray_by_id(TRAY_ID).is_none() {
-        return false;
-    }
+    let available = app.tray_by_id(TRAY_ID).is_some();
     #[cfg(target_os = "linux")]
-    return tokio::time::timeout(Duration::from_secs(2), linux_tray_visible())
-        .await
-        .is_ok_and(|result| result.unwrap_or(false));
-
-    #[cfg(not(target_os = "linux"))]
-    true
+    let available = available
+        && tokio::time::timeout(Duration::from_secs(2), linux_tray_visible())
+            .await
+            .is_ok_and(|result| result.unwrap_or(false));
+    available
 }
 
 #[cfg(target_os = "linux")]
