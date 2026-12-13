@@ -57,7 +57,7 @@ export function createTasksView(deps: TasksViewDeps): View {
   let disposed = false;
 
   const unsubscribe = subscribeTaskEvents((event) => {
-    if (isTerminal(event.status) && (event.type === 'download_book' || event.type === 'export_book')) {
+    if (isTerminal(event.status) && (event.type === 'download_book' || event.type === 'update_book' || event.type === 'export_book')) {
       void refreshExports();
     }
     if (exact.value && event.status !== exact.value) {

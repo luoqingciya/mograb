@@ -6,6 +6,7 @@ import type { AppInfoOut, SettingsPatchInput } from '../../shared/types.js';
 import { formatBytes } from '../../shared/types.js';
 import { ApiError, copyApiToken, getBaseUrl, initConfig, clearHttpCache, getAppInfo, saveSettings } from '../api.js';
 import { confirmAction, el, replace } from '../dom.js';
+import { backgroundPanel } from '../background.js';
 import { backupPanel, cleaningPanel } from './maintenance.js';
 import type { View } from './view.js';
 
@@ -267,6 +268,7 @@ export function createSettingsView(deps: SettingsViewDeps): View {
       root,
       el('h1', {}, '设置与运行环境'),
       el('p', { class: 'hint' }, '修改配置将写入 data/config.toml；敏感网络参数保留在本地。'),
+      backgroundPanel(),
       cleaningPanel(),
       backupPanel(info.dataDir, info.inProcess),
       pathsCard,

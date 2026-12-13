@@ -24,7 +24,7 @@ import {
 } from '../api.js';
 import { el, exportOptions, limitSelect, replace } from '../dom.js';
 import { collection } from './collection.js';
-import { subscribeBook } from '../follow.js';
+import { checkFollowNow, setFollowExport, subscribeBook } from '../follow.js';
 import { changeBooks, entry, readerPrefs, saveReader, workKey, position, savePosition } from '../library.js';
 import type { View } from './view.js';
 
@@ -158,13 +158,22 @@ export function createShelfView(deps: ShelfViewDeps): View {
     const follow = el('select', { class: 'input compact', 'aria-label': '自动追更间隔' },
       ...[0, 15, 30, 60, 180, 360, 720, 1440].map(value => el('option', { value },
         value ? (value < 60 ? value + ' 分钟' : value / 60 + ' 小时') : '关闭')));
+    const followExport = el('select', { class: 'input compact', 'aria-label': '追更后自动导出' },
+      el('option', { value: '' }, '仅下载'),
+      ...(['epub', 'txt', 'markdown'] as const).map(format =>
+        el('option', { value: format }, '导出 ' + format.toUpperCase())));
+    const checkNow = el('button', { class: 'btn btn-sm', onclick: () => void checkFollowNow(book.id) }, '立即追更');
     const result = el('span', { class: 'card-meta' });
     updateFollow = () => {
       const info = entry(book.id);
       follow.value = String(info.minutes);
+      followExport.value = info.followExport ?? '';
+      followExport.disabled = !info.minutes;
+      checkNow.disabled = !info.minutes || Boolean(info.task);
       result.textContent = [info.checked ? new Date(info.checked).toLocaleString() : '', info.result].filter(Boolean).join(' · ');
     };
     follow.onchange = () => subscribeBook(book.id, book.title, Number(follow.value));
+    followExport.onchange = () => setFollowExport(book.id, (followExport.value || undefined) as ExportFormat | undefined);
     updateFollow();
     const diffLine = el('div', { class: 'status' });
 
@@ -342,9 +351,9 @@ export function createShelfView(deps: ShelfViewDeps): View {
       el('p', { class: 'hint' }, meta),
       el('div', { class: 'toolbar library-tools' },
         editions.length > 1 ? el('label', {}, '本地版本 ', switchEdition) : null,
-        '自动追更', follow, result,
+        '自动追更', follow, followExport, checkNow, result,
         el('button', { class: 'btn btn-sm', onclick: () => deps.onAlternate(book.title, book.source_id) }, '查找其他书源')),
-      el('p', { class: 'hint' }, '开启后立即检查，桌面端运行期间自动下载新章节并通知。关闭不会取消已排队的任务。'),
+      el('p', { class: 'hint' }, '运行期间按间隔追更，更新成功后可自动导出。已完结书籍会停止追更。'),
       book.intro ? el('p', { class: 'book-intro' }, book.intro) : null,
       el('div', { class: 'toolbar' }, formatSelect, output, exportBtn, combined),
       diffLine,

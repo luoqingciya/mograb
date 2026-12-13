@@ -49,15 +49,18 @@ test('只保留最近 20 次联网体检，平均耗时排除失败样本', () =
 });
 
 test('定时追更串行检查、创建任务、记录终态，间隔内不重复调度', async t => {
-  changeBooks(['a'], { minutes: 15 });
+  changeBooks(['a'], { minutes: 15, followExport: 'epub' });
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     const path = new URL(url).pathname.split('/').pop();
     calls.push(path);
+    if (path === 'a') return Response.json({ status: 'ongoing' });
     if (path === 'update') return Response.json({ to_download: 2 });
     if (path === 't1') return Response.json({ status: 'success', completed: 2, failed: 0 });
     if (init.method === 'POST') {
-      assert.equal(JSON.parse(init.body).type, 'update_book');
+      const payload = JSON.parse(init.body);
+      assert.equal(payload.type, 'update_book');
+      assert.deepEqual(payload.params, { auto_export: true, format: 'epub' });
       return Response.json({ id: 't1' });
     }
     return Response.json([]);
@@ -68,7 +71,7 @@ test('定时追更串行检查、创建任务、记录终态，间隔内不重�
   assert.match(entry('a').result, /下载 2 章/);
   assert.equal(entry('a').task, undefined);
   await tick(61000);
-  assert.deepEqual(calls, ['update', 'tasks', 'tasks', 't1']);
+  assert.deepEqual(calls, ['a', 'update', 'tasks', 'tasks', 't1']);
 });
 
 test('取消追更、已有下载、没有新章节时均不创建任务', async t => {
@@ -82,7 +85,7 @@ test('取消追更、已有下载、没有新章节时均不创建任务', async
   assert.equal(entry('a').minutes, 0);
   assert.match(entry('b').result, /跳过/);
   assert.equal(entry('c').result, '已是最新');
-  assert.equal(globalThis.fetch.mock.callCount(), 4);
+  assert.equal(globalThis.fetch.mock.callCount(), 7);
 });
 
 test('重启后从本地任务 ID 恢复跟踪，终态通知只发送一次', async t => {
@@ -90,7 +93,6 @@ test('重启后从本地任务 ID 恢复跟踪，终态通知只发送一次', a
   openLibrary('test', assert.fail);
   const messages = [];
   const { startFollow } = await import('../dist/renderer/follow.js');
-  window.setInterval = () => 1;
   t.mock.method(globalThis, 'fetch', async url => {
     assert.ok(url.endsWith('/tasks/saved'));
     return Response.json({ status: 'success', completed: 1, failed: 0 });
@@ -123,4 +125,18 @@ test('迁移阅读位置、书签和排版，不跟踪备份前的排队任务',
   assert.equal(entry('b').minutes, 60);
   assert.equal(entry('b').task, undefined);
   assert.equal(readerPrefs().theme, 'paper');
+});
+
+test('手动检查可跳过间隔，已完结书籍停止追更', async t => {
+  changeBooks(['a'], { minutes: 15, checked: 1000 });
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(url, /books\/a$/);
+    return Response.json({ status: 'completed' });
+  });
+  await tick(2000);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  await tick(2000, true);
+  assert.equal(globalThis.fetch.mock.callCount(), 1);
+  assert.equal(entry('a').minutes, 0);
+  assert.match(entry('a').result, /已完结/);
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import type { SearchItem, BookOut } from '../shared/types.js';
+import type { SearchItem, BookOut, ExportFormat } from '../shared/types.js';
 
 export interface Entry {
   favorite: boolean;
@@ -7,6 +7,7 @@ export interface Entry {
   tags: string[];
   bookmarks: string[];
   minutes: number;
+  followExport?: ExportFormat;
   checked?: number;
   result?: string;
   task?: string;
