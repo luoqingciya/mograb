@@ -83,11 +83,22 @@ pub trait Fetcher: Send + Sync {
 
 pub struct SourceEngine {
     fetcher: Arc<dyn Fetcher>,
+    use_cache: bool,
 }
 
 impl SourceEngine {
     pub fn new(fetcher: Arc<dyn Fetcher>) -> Self {
-        Self { fetcher }
+        Self {
+            fetcher,
+            use_cache: true,
+        }
+    }
+
+    pub fn without_cache(&self) -> Self {
+        Self {
+            fetcher: Arc::clone(&self.fetcher),
+            use_cache: false,
+        }
     }
 
     fn require(source: &SourceSpec, capability: SourceCapability) -> MoGrabResult<()> {
@@ -391,7 +402,7 @@ impl SourceEngine {
                 cookies: &req.cookies,
                 encoding: req.encoding.as_deref(),
                 timeout_ms: Some(req.timeout_ms.unwrap_or(source.network.timeout_ms)),
-                use_cache: true,
+                use_cache: self.use_cache,
                 ttl_seconds: None,
                 allowed_domains: Some(&source.permissions.network),
                 concurrency: Some(source.network.concurrency),

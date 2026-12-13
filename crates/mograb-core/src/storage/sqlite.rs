@@ -7,7 +7,7 @@ use super::repository::{
     TaskRepository,
 };
 use crate::domain::book::Book;
-use crate::domain::chapter::{Chapter, ChapterSearchHit, ChapterSummary};
+use crate::domain::chapter::{Chapter, ChapterSearchHit, ChapterSummary, compute_content_hash};
 use crate::domain::enums::{
     BookStatus, ExportFormat, ExportStatus, HealthStatus, TaskItemStatus, TaskStatus, TaskType,
 };
@@ -16,7 +16,8 @@ use crate::domain::source::{InstalledSource, SOURCE_ID_RE, SourceSpec};
 use crate::domain::task::{Task, TaskItem};
 use crate::errors::{MoGrabError, MoGrabResult};
 use crate::network::cache::{CacheEntry, CacheStats, HttpCache};
-use crate::source::loader::{load_source_file, write_source_file};
+use crate::source::debug::validated_draft;
+use crate::source::loader::{dump_source_yaml, load_source_file};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Map, Value, json};
@@ -766,12 +767,151 @@ struct SourceMeta {
     updated_at: Option<DateTime<Utc>>,
 }
 
+enum SourceWrite<'a> {
+    Install,
+    Create,
+    Edit(&'a str),
+}
+
+fn source_document_missing(id: &str) -> MoGrabError {
+    MoGrabError::source_not_found(format!("找不到书源文件: {id}"), json!({"source_id": id}))
+}
+
+fn source_document_conflict(id: &str) -> MoGrabError {
+    MoGrabError::Other {
+        code: "SOURCE_DOCUMENT_CONFLICT".to_string(),
+        message: "书源已存在或自打开后已更改，请重新加载文件".to_string(),
+        details: json!({"source_id": id}),
+        retryable: false,
+    }
+}
+
 impl SqliteSourceRepository {
     pub fn new(db: Database, sources_dir: impl AsRef<Path>) -> Self {
         Self {
             db,
             sources_dir: sources_dir.as_ref().to_path_buf(),
         }
+    }
+
+    async fn write_document(
+        &self,
+        source: &SourceSpec,
+        yaml: &str,
+        mode: SourceWrite<'_>,
+    ) -> MoGrabResult<()> {
+        let path = self.source_path(&source.id);
+        let mut tx = self
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(db_err)?;
+        let existing = sqlx::query("SELECT installed_version FROM sources WHERE id = ?")
+            .bind(&source.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        let storage_error = |err: std::io::Error| MoGrabError::storage(err.to_string());
+        match mode {
+            SourceWrite::Install => {}
+            SourceWrite::Create
+                if existing.is_none() && !path.try_exists().map_err(storage_error)? => {}
+            SourceWrite::Edit(revision) if existing.is_some() => {
+                let current = fs::read_to_string(&path).map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        source_document_conflict(&source.id)
+                    } else {
+                        storage_error(err)
+                    }
+                })?;
+                if compute_content_hash(&current) != revision {
+                    return Err(source_document_conflict(&source.id));
+                }
+            }
+            _ => return Err(source_document_conflict(&source.id)),
+        }
+        let folder = path.parent().expect("source path has a parent");
+        fs::create_dir_all(folder).map_err(storage_error)?;
+        let mut staged = tempfile::NamedTempFile::new_in(folder).map_err(storage_error)?;
+        std::io::Write::write_all(&mut staged, yaml.as_bytes()).map_err(storage_error)?;
+
+        let now = utc_now_iso();
+        let caps_json = serde_json::to_string(
+            &source
+                .capabilities
+                .iter()
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".to_string());
+
+        match existing {
+            None => {
+                sqlx::query(
+                    r#"
+                    INSERT INTO sources (
+                        id, name, version, spec_version, homepage, license, capabilities,
+                        enabled, installed_version, previous_version, health, installed_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'unknown', ?, ?)
+                    "#,
+                )
+                .bind(&source.id)
+                .bind(&source.name)
+                .bind(&source.version)
+                .bind(source.spec_version)
+                .bind(&source.homepage)
+                .bind(&source.license)
+                .bind(&caps_json)
+                .bind(&source.version)
+                .bind(&now)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+            Some(row) => {
+                let prev_installed: String = row.try_get("installed_version").map_err(db_err)?;
+                let (new_installed, new_previous) = if prev_installed != source.version {
+                    (source.version.clone(), Some(prev_installed))
+                } else {
+                    (prev_installed, None)
+                };
+                sqlx::query(
+                    r#"
+                    UPDATE sources SET
+                        name = ?,
+                        version = ?,
+                        spec_version = ?,
+                        homepage = ?,
+                        license = ?,
+                        capabilities = ?,
+                        installed_version = ?,
+                        previous_version = COALESCE(?, previous_version),
+                        updated_at = ?
+                    WHERE id = ?
+                    "#,
+                )
+                .bind(&source.name)
+                .bind(&source.version)
+                .bind(source.spec_version)
+                .bind(&source.homepage)
+                .bind(&source.license)
+                .bind(&caps_json)
+                .bind(&new_installed)
+                .bind(&new_previous)
+                .bind(&now)
+                .bind(&source.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+        }
+        staged
+            .persist(path)
+            .map_err(|err| storage_error(err.error))?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
     }
 
     fn row_meta(row: &SqliteRow) -> MoGrabResult<SourceMeta> {
@@ -840,90 +980,49 @@ impl SourceRepository for SqliteSourceRepository {
     }
 
     async fn save(&self, source: &SourceSpec) -> MoGrabResult<()> {
-        let path = self.source_path(&source.id);
-        let spec_clone = source.clone();
-        tokio::task::spawn_blocking(move || write_source_file(&spec_clone, &path))
+        self.write_document(source, &dump_source_yaml(source)?, SourceWrite::Install)
             .await
-            .map_err(|e| MoGrabError::storage(e.to_string()))??;
+    }
 
-        let now = utc_now_iso();
-        let caps_json = serde_json::to_string(
-            &source
-                .capabilities
-                .iter()
-                .map(|c| c.as_str())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap_or_else(|_| "[]".to_string());
-
-        let existing = sqlx::query("SELECT installed_version FROM sources WHERE id = ?")
-            .bind(&source.id)
-            .fetch_optional(self.db.pool())
+    async fn read_document(&self, source_id: &str) -> MoGrabResult<String> {
+        if !SOURCE_ID_RE.is_match(source_id) {
+            return Err(source_document_missing(source_id));
+        }
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sources WHERE id = ?)")
+            .bind(source_id)
+            .fetch_one(self.db.pool())
             .await
             .map_err(db_err)?;
-
-        match existing {
-            None => {
-                sqlx::query(
-                    r#"
-                    INSERT INTO sources (
-                        id, name, version, spec_version, homepage, license, capabilities,
-                        enabled, installed_version, previous_version, health, installed_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, 'unknown', ?, ?)
-                    "#,
-                )
-                .bind(&source.id)
-                .bind(&source.name)
-                .bind(&source.version)
-                .bind(source.spec_version)
-                .bind(&source.homepage)
-                .bind(&source.license)
-                .bind(&caps_json)
-                .bind(&source.version)
-                .bind(&now)
-                .bind(&now)
-                .execute(self.db.pool())
-                .await
-                .map_err(db_err)?;
-            }
-            Some(row) => {
-                let prev_installed: String = row.try_get("installed_version").map_err(db_err)?;
-                let (new_installed, new_previous) = if prev_installed != source.version {
-                    (source.version.clone(), Some(prev_installed))
-                } else {
-                    (prev_installed, None)
-                };
-                sqlx::query(
-                    r#"
-                    UPDATE sources SET
-                        name = ?,
-                        version = ?,
-                        spec_version = ?,
-                        homepage = ?,
-                        license = ?,
-                        capabilities = ?,
-                        installed_version = ?,
-                        previous_version = COALESCE(?, previous_version),
-                        updated_at = ?
-                    WHERE id = ?
-                    "#,
-                )
-                .bind(&source.name)
-                .bind(&source.version)
-                .bind(source.spec_version)
-                .bind(&source.homepage)
-                .bind(&source.license)
-                .bind(&caps_json)
-                .bind(&new_installed)
-                .bind(&new_previous)
-                .bind(&now)
-                .bind(&source.id)
-                .execute(self.db.pool())
-                .await
-                .map_err(db_err)?;
-            }
+        if !exists {
+            return Err(source_document_missing(source_id));
         }
-        Ok(())
+        let path = self.source_path(source_id);
+        fs::read_to_string(path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                source_document_missing(source_id)
+            } else {
+                MoGrabError::storage(err.to_string())
+            }
+        })
+    }
+
+    async fn save_document(
+        &self,
+        yaml: &str,
+        expected: Option<(&str, &str)>,
+    ) -> MoGrabResult<String> {
+        let source = validated_draft(yaml)?;
+        let mode = match expected {
+            Some((id, revision)) if id == source.id => SourceWrite::Edit(revision),
+            Some(_) => {
+                return Err(MoGrabError::task_parameter(
+                    "编辑已安装书源时不能修改书源 ID",
+                ));
+            }
+            None => SourceWrite::Create,
+        };
+        self.write_document(&source, yaml, mode).await?;
+        Ok(source.id)
     }
 
     async fn list_all(&self) -> MoGrabResult<Vec<InstalledSource>> {

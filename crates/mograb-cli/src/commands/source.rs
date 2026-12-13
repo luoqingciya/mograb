@@ -9,6 +9,7 @@ use clap::{Args, Subcommand};
 use futures::future::join_all;
 use mograb_core::domain::enums::SourceCapability;
 use mograb_core::domain::source::SOURCE_ID_RE;
+use mograb_core::source::debug::{DebugStage, run_debug, validated_draft};
 use mograb_core::source::development::{resolve_source_manifest, source_template};
 use mograb_core::source::{LintReport, lint, load_cases, load_source_file, run_cases};
 use serde_json::{Map, Value, json};
@@ -99,6 +100,18 @@ pub enum SourceCommand {
         #[arg(long)]
         json: bool,
     },
+    /// 联网预览草稿的搜索、书籍、目录或正文
+    Debug {
+        /// 本地书源 YAML 文件
+        file: PathBuf,
+        /// search、book、chapters 或 content
+        stage: DebugStage,
+        /// 搜索关键词或书籍／章节 URL
+        input: String,
+        /// 正文调试时用于 chapter.index 的章节索引
+        #[arg(long)]
+        chapter_index: Option<i64>,
+    },
     /// 查看、设置或清除书籍的备用书源
     Backup {
         book_id: String,
@@ -147,6 +160,28 @@ fn print_lint_human(report: &LintReport, origin: &Path) {
 
 pub async fn run(args: SourceArgs, verbose: bool) -> Result<(), CliExit> {
     match args.command {
+        SourceCommand::Debug {
+            file,
+            stage,
+            input,
+            chapter_index,
+        } => {
+            let yaml = fs::read_to_string(&file).map_err(|err| {
+                fail_msg(
+                    "SOURCE_READ_ERROR",
+                    &format!("读取失败 {}: {err}", file.display()),
+                    Map::new(),
+                    EXIT_ERROR,
+                    true,
+                )
+            })?;
+            let spec = validated_draft(&yaml).map_err(|err| fail_err(&err, true))?;
+            let app = open_app(verbose, true).await?;
+            let result = run_debug(&app.engine, &spec, stage, &input, chapter_index).await;
+            app.aclose().await;
+            emit_json(&result.map_err(|err| fail_err(&err, true))?);
+            Ok(())
+        }
         SourceCommand::Backup {
             book_id,
             source,

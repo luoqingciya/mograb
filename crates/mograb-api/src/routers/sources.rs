@@ -6,9 +6,11 @@ use crate::errors::ApiError;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use mograb_core::domain::chapter::compute_content_hash;
 use mograb_core::domain::enums::HealthStatus;
 use mograb_core::domain::source::InstalledSource;
 use mograb_core::errors::MoGrabError;
+use mograb_core::source::debug::{DebugStage, check_draft, run_debug, validated_draft};
 use mograb_core::source::engine::FetchOptions;
 use mograb_core::source::{lint, load_source_file, load_source_str};
 use serde::{Deserialize, Serialize};
@@ -378,4 +380,133 @@ pub async fn doctor_source(
     let mut out = to_out(&updated);
     out.probe_ms = probe_ms;
     Ok(Json(out))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DraftInput {
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DebugInput {
+    pub content: String,
+    #[schema(value_type = String, example = "search")]
+    pub stage: DebugStage,
+    pub input: String,
+    pub chapter_index: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EditDocument {
+    pub content: String,
+    pub revision: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SourceDocument {
+    pub id: String,
+    pub content: String,
+    pub revision: String,
+    pub domains: Vec<String>,
+}
+
+fn document(id: String, content: String) -> SourceDocument {
+    let domains = load_source_str(&content, "source.yaml")
+        .map(|source| source.permissions.network)
+        .unwrap_or_default();
+    SourceDocument {
+        id,
+        revision: compute_content_hash(&content),
+        content,
+        domains,
+    }
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/source-dev/validate", tag = "sources",
+    summary = "校验未安装的书源草稿",
+    request_body = DraftInput, responses((status = 200, body = Value)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn validate_draft(Json(input): Json<DraftInput>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!(check_draft(&input.content)?)))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/source-dev/debug", tag = "sources",
+    summary = "在线调试草稿的搜索、详情、目录或正文提取",
+    request_body = DebugInput, responses((status = 200, body = Value)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn debug_draft(
+    State(state): State<AppState>,
+    Json(input): Json<DebugInput>,
+) -> Result<Json<Value>, ApiError> {
+    let source = validated_draft(&input.content)?;
+    let result = run_debug(
+        &state.app.engine,
+        &source,
+        input.stage,
+        &input.input,
+        input.chapter_index,
+    )
+    .await?;
+    Ok(Json(json!(result)))
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/source-dev/documents", tag = "sources",
+    summary = "按原文保存新书源草稿",
+    request_body = DraftInput, responses((status = 201, body = SourceDocument)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn create_document(
+    State(state): State<AppState>,
+    Json(input): Json<DraftInput>,
+) -> Result<(StatusCode, Json<SourceDocument>), ApiError> {
+    let source_id = state
+        .app
+        .sources
+        .save_document(&input.content, None)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(document(source_id, input.content)),
+    ))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/source-dev/documents/{source_id}", tag = "sources",
+    summary = "读取原始规则及内容版本",
+    params(("source_id" = String, Path, description = "书源 ID")),
+    responses((status = 200, body = SourceDocument)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn read_document(
+    Path(source_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<SourceDocument>, ApiError> {
+    let content = state.app.sources.read_document(&source_id).await?;
+    Ok(Json(document(source_id, content)))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/source-dev/documents/{source_id}", tag = "sources",
+    summary = "仅在内容版本一致时更新已安装的书源",
+    params(("source_id" = String, Path, description = "书源 ID")),
+    request_body = EditDocument,
+    responses((status = 200, body = SourceDocument), (status = 409, description = "文件已更新")),
+    security(("MoGrabToken" = []))
+)]
+pub async fn update_document(
+    Path(source_id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<EditDocument>,
+) -> Result<Json<SourceDocument>, ApiError> {
+    state
+        .app
+        .sources
+        .save_document(&input.content, Some((&source_id, &input.revision)))
+        .await?;
+    Ok(Json(document(source_id, input.content)))
 }

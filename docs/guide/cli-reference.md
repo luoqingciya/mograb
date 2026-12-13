@@ -62,6 +62,7 @@ mog init --json
 | `mog source init <NAME> [-d, --dir <DIR>]` | 在 `<DIR>/<NAME>` 生成带示例与 `fixtures/` 的书源开发脚手架 |
 | `mog source lint <PATH> [--json]` | 离线静态检查（Schema、选择器语法、模板变量、域名白名单、`clean` 提示） |
 | `mog source test <TARGET> [--json]` | 读取 `<TARGET>/fixtures/cases.yaml` 与快照离线试跑提取规则，检验非空结果 |
+| `mog source debug <FILE> <search\|book\|chapters\|content> <INPUT> [--chapter-index <N>]` | 用本地草稿联网试跑并输出 JSON 提取结果。搜索输入关键词，其他阶段输入对应链接。 |
 | `mog source install <TARGET> [--force] [--json]` | 校验并复制 `source.yaml` 进数据目录 `sources/`，`--force` 覆盖已有同 ID 书源 |
 | `mog source list [--json]` | 列出所有已安装书源的 ID、版本、启用状态、健康度与能力 |
 | `mog source show <SOURCE_ID> [--json]` | 查看单个书源的作者、`repository`、能力、权限白名单与完整规则 |

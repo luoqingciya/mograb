@@ -923,3 +923,38 @@ fieldset.stack .inline-form { margin-bottom: 0; }
 .edition-table .panel-box { min-width: 0; }
 .edition-chapters { max-height: 260px; overflow: auto; overflow-wrap: anywhere; }
 .edition-chapters p { padding-block: 4px; }
+
+.source-editor-modal { width: min(1210px, calc(100vw - 48px)); max-width: none; }
+.source-editor-fields { border: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 20px; }
+.source-editor-fields section { min-width: 0; }
+.yaml-editor { position: relative; height: min(47vh, 480px); min-height: 210px; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; background: var(--input-bg); }
+.yaml-editor:focus-within { border-color: var(--accent-border); }
+.yaml-editor pre, .yaml-editor textarea {
+  position: absolute; top: 0; bottom: 0; margin: 0; padding: 10px 12px; border: 0;
+  font: 13px/21px ui-monospace, monospace; white-space: pre; tab-size: 2; letter-spacing: normal;
+}
+.yaml-lines { left: 0; width: 53px; overflow: hidden; text-align: right; background: var(--panel-hi); color: var(--muted); }
+.yaml-editor .yaml-highlight, .yaml-editor .yaml-input { left: 53px; right: 0; }
+.yaml-highlight { overflow: hidden; pointer-events: none; color: var(--text); }
+.yaml-editor .yaml-input { display: block; width: calc(100% - 53px); height: 100%; overflow: auto; resize: none; color: transparent; background: transparent; caret-color: var(--text); outline: none; }
+.yaml-input::selection { color: transparent; background: color-mix(in srgb, var(--accent-border) 43%, transparent); }
+.yaml-input::placeholder { color: var(--muted); }
+.yaml-comment { color: var(--muted); }
+.yaml-string { color: var(--ok); }
+.yaml-key { color: var(--accent-text); }
+.draft-pane .toolbar { margin-top: 12px; }
+.draft-diagnostics { list-style: none; display: grid; gap: 10px; margin: 0; padding: 0; }
+.draft-diagnostics li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.debug-pane .card-meta { margin: 6px 0 12px; }
+.debug-output { max-height: 48vh; overflow: auto; }
+.debug-result { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.debug-result details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.debug-result summary { cursor: pointer; }
+.debug-result .console { margin-top: 6px; }
+.debug-pane .stack { align-items: stretch; }
+.debug-pane .input[hidden] { display: none; }
+@media (max-width: 800px) { .source-editor-fields { grid-template-columns: minmax(0, 1fr); } }
+@media (forced-colors: active) {
+  .yaml-highlight { display: none; }
+  .yaml-editor .yaml-input { color: CanvasText; caret-color: CanvasText; }
+}

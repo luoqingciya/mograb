@@ -393,3 +393,58 @@ export const saveBackupSource = (id: string, edition: EditionRef | null) =>
   request<{ edition: EditionRef | null }>(`/books/${encodeURIComponent(id)}/backup-source`, {
     method: 'PUT', body: JSON.stringify({ edition }),
   });
+
+export interface SourceDiagnostic {
+  severity?: 'error' | 'warning' | 'info';
+  path?: string;
+  message: string;
+  hint?: string;
+  line?: number;
+  column?: number;
+}
+
+export interface SourceDraftReport {
+  id: string;
+  valid: boolean;
+  domains: string[];
+  diagnostics: SourceDiagnostic[];
+}
+
+export interface SourceDocument {
+  id: string;
+  content: string;
+  revision: string;
+  domains: string[];
+}
+
+export type SourceDebugStage = 'search' | 'book' | 'chapters' | 'content';
+
+export interface SourceDebugResult {
+  elapsed_ms: number;
+  total: number;
+  shown: number;
+  rows: Record<string, unknown>[];
+  content: string | null;
+}
+
+export const readSourceDocument = (id: string) =>
+  request<SourceDocument>(`/source-dev/documents/${encodeURIComponent(id)}`);
+
+export const saveSourceDocument = (content: string, previous?: SourceDocument) =>
+  request<SourceDocument>(previous
+    ? `/source-dev/documents/${encodeURIComponent(previous.id)}` : '/source-dev/documents', {
+    method: previous ? 'PUT' : 'POST',
+    body: JSON.stringify({ content, revision: previous?.revision }),
+  });
+
+export const validateSourceDraft = (content: string) =>
+  request<SourceDraftReport>('/source-dev/validate', {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  });
+
+export const debugSourceDraft = (content: string, stage: SourceDebugStage, input: string, chapter_index?: number) =>
+  request<SourceDebugResult>('/source-dev/debug', {
+    method: 'POST',
+    body: JSON.stringify({ content, stage, input, chapter_index }),
+  });

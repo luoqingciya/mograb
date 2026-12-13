@@ -19,6 +19,7 @@ import {
 } from '../api.js';
 import { confirmAction, el, replace } from '../dom.js';
 import { addSample, quality, samples, sourceScore } from '../library.js';
+import { showSourceEditor } from './source-editor.js';
 import type { View } from './view.js';
 
 export interface SourcesViewDeps {
@@ -26,6 +27,15 @@ export interface SourcesViewDeps {
 }
 
 export function createSourcesView(deps: SourcesViewDeps): View {
+  function openEditor(id?: string) {
+    showSourceEditor(id, savedId => {
+      if (disposed) return;
+      detailsMap.delete(savedId);
+      deps.onNotify('已保存书源 ' + savedId);
+      void refresh();
+    });
+  }
+
   const live = el('input', { type: 'checkbox' });
   const path = el('input', { class: 'input', placeholder: '书源文件或目录的绝对路径' });
   const name = el('input', { class: 'input', placeholder: '新书源 ID，如 demo' });
@@ -316,6 +326,7 @@ export function createSourcesView(deps: SourcesViewDeps): View {
             },
             detail ? '收起' : '详情',
           ),
+          el('button', { class: 'btn btn-sm', onclick: () => openEditor(src.id) }, '编辑规则'),
           el(
             'button',
             {
@@ -394,7 +405,8 @@ export function createSourcesView(deps: SourcesViewDeps): View {
       'div',
       { class: 'detail-header' },
       el('div', {}, el('h1', {}, '书源管理'), el('p', { class: 'hint' }, '安装、校验、启用/禁用、在线体检或卸载书源配置。')),
-      rescanBtn,
+      el('div', { class: 'card-actions' },
+        el('button', { class: 'btn primary', onclick: () => openEditor() }, '新建草稿'), rescanBtn),
     ),
     installDrawer,
     el('details', { class: 'drawer' },
