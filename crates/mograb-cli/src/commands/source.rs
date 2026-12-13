@@ -99,6 +99,18 @@ pub enum SourceCommand {
         #[arg(long)]
         json: bool,
     },
+    /// 查看、设置或清除书籍的备用书源
+    Backup {
+        book_id: String,
+        #[arg(long, requires = "url", conflicts_with = "clear")]
+        source: Option<String>,
+        #[arg(long, requires = "source", conflicts_with = "clear")]
+        url: Option<String>,
+        #[arg(long)]
+        clear: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// 在指定目录生成书源开发脚手架
     Init {
         /// 书源 ID（小写字母开头，可含小写字母/数字/-/_）
@@ -135,6 +147,37 @@ fn print_lint_human(report: &LintReport, origin: &Path) {
 
 pub async fn run(args: SourceArgs, verbose: bool) -> Result<(), CliExit> {
     match args.command {
+        SourceCommand::Backup {
+            book_id,
+            source,
+            url,
+            clear,
+            json,
+        } => {
+            use mograb_core::task::edition::EditionRef;
+            let app = open_app(verbose, json).await?;
+            let result = async {
+                let edition = source
+                    .zip(url)
+                    .map(|(source_id, url)| EditionRef { source_id, url });
+                if clear || edition.is_some() {
+                    app.configure_backup_source(&book_id, edition.as_ref())
+                        .await?;
+                }
+                EditionRef::load(app.preferences.as_ref(), &book_id).await
+            }
+            .await;
+            app.aclose().await;
+            let edition = result.map_err(|error| fail_err(&error, json))?;
+            if json {
+                emit_json(&edition);
+            } else if let Some(edition) = edition {
+                println!("{} {}", edition.source_id, edition.url);
+            } else {
+                println!("未设置备用书源");
+            }
+            Ok(())
+        }
         SourceCommand::List { json } => {
             let app = open_app(verbose, json).await?;
             let sources = app

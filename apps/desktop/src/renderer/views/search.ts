@@ -5,11 +5,12 @@
 import type { SearchItem, SourceOut } from '../../shared/types.js';
 import { ApiError, listSources, search } from '../api.js';
 import { el, exportOptions, limitSelect, replace } from '../dom.js';
-import { groupResults, quality } from '../library.js';
+import { addSample, groupResults, quality, sourceScore, workKey } from '../library.js';
+import { showEditions } from './editions.js';
 import type { View } from './view.js';
 
 export interface SearchViewDeps {
-  alternate?: { title: string; source: string };
+  alternate?: { id: string; title: string; author: string | null; source_id: string; url: string };
   onSources(): void;
   onDownload(item: SearchItem, params: Record<string, unknown>): void;
   onDirectDownload(sourceId: string, url: string, params: Record<string, unknown>): void;
@@ -39,7 +40,14 @@ export function createSearchView(deps: SearchViewDeps): View {
   });
   const urlSubmit = el('button', { class: 'btn', type: 'submit' }, '直链下载');
   urlSubmit.disabled = true;
-  const urlForm = el('form', { class: 'inline-form' }, urlSourceSelect, urlInput, urlSubmit);
+  const previewURL = el('button', { class: 'btn', type: 'button', onclick: () => {
+    const source_id = urlSourceSelect.value;
+    const url = urlInput.value.trim();
+    if (!source_id || !url || !urlInput.reportValidity()) return;
+    const name = searchableSources.find(source => source.id === source_id)?.name ?? source_id;
+    showEditions([{ name, reference: { source_id, url } }], 0, deps.alternate?.id);
+  } }, '预览目录');
+  const urlForm = el('form', { class: 'inline-form' }, urlSourceSelect, urlInput, urlSubmit, previewURL);
   const urlPanel = el(
     'details',
     { class: 'drawer' },
@@ -84,7 +92,7 @@ export function createSearchView(deps: SearchViewDeps): View {
       urlSubmit.disabled = enabled.length === 0;
       if (deps.alternate && element.isConnected) {
         for (const src of searchableSources) {
-          if (src.id !== deps.alternate.source) selectedSources.add(src.id);
+          if (src.id !== deps.alternate.source_id) selectedSources.add(src.id);
         }
         renderSourceChips();
         if (selectedSources.size) void runSearch();
@@ -152,6 +160,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     try {
       const filterIds = [...selectedSources];
       const response = await search(keyword, filterIds, Number(limit.value));
+      for (const sample of response.samples ?? []) addSample(sample.source_id, sample.ok, sample.elapsed_ms, 'search');
       renderResults(response.items, response.errors);
     } catch (error) {
       renderError(error);
@@ -182,17 +191,23 @@ export function createSearchView(deps: SearchViewDeps): View {
   }
 
   function renderItem(group: SearchItem[]): HTMLElement {
+    group = [...group].sort((a, b) => (sourceScore(b.source_id) ?? -1) - (sourceScore(a.source_id) ?? -1));
+    const sourceName = (id: string) => searchableSources.find(s => s.id === id)?.name ?? id;
+    const score = (id: string) => {
+      const rating = sourceScore(id);
+      return rating === null ? '暂无评分' : rating + ' 分';
+    };
     let item = group[0]!;
     const source = el('select', { class: 'input compact edition', 'aria-label': '选择下载书源' },
       ...group.map((hit, i) => {
-        const name = searchableSources.find(s => s.id === hit.source_id)?.name ?? hit.source_id;
-        return el('option', { value: i }, [name, quality(hit.source_id)].filter(Boolean).join(' · '));
+        return el('option', { value: i }, [sourceName(hit.source_id), score(hit.source_id)].join(' · '));
+
       }));
     const intro = el('div', { class: 'card-desc' });
     const meta = el('div', { class: 'card-meta' });
     function showEdition() {
       item = group[Number(source.value)]!;
-      meta.textContent = [item.author ?? '佚名', item.source_id, quality(item.source_id)].filter(Boolean).join(' · ');
+      meta.textContent = [item.author ?? '佚名', sourceName(item.source_id), score(item.source_id), quality(item.source_id)].filter(Boolean).join(' · ');
       intro.textContent = item.intro?.trim() ?? '';
       source.title = item.url;
     }
@@ -208,6 +223,13 @@ export function createSearchView(deps: SearchViewDeps): View {
       '下载',
     );
 
+    const compare = el('button', { class: 'btn btn-sm', onclick: () => {
+      const other = deps.alternate;
+      const eligible = other && workKey(other) === workKey(item) && group.every(hit => hit.source_id !== other.source_id);
+      showEditions(group.map(hit => ({ name: sourceName(hit.source_id), reference: hit })),
+        Number(source.value), eligible ? other.id : undefined);
+    } }, group.length > 1 ? '对比目录' : '预览目录');
+
     return el(
       'article',
       { class: 'card' },
@@ -218,7 +240,7 @@ export function createSearchView(deps: SearchViewDeps): View {
         meta, intro,
         group.length > 1 ? el('div', { class: 'edition-row' }, `${group.length} 个版本`, source) : null,
       ),
-      download,
+      el('div', { class: 'card-actions' }, compare, download),
     );
   }
 
@@ -232,7 +254,7 @@ export function createSearchView(deps: SearchViewDeps): View {
     'section',
     { class: 'view' },
     el('h1', {}, deps.alternate ? '查找其他书源' : '搜索'),
-    deps.alternate ? el('p', { class: 'hint' }, '其他书源将作为独立版本下载，原有章节和书签保留。') : null,
+    deps.alternate ? el('p', { class: 'hint' }, '可下载独立版本，或在目录预览中确认备用书源。') : null,
     el('p', { class: 'hint' }, '输入书名或作者，选择一个或多个书源。下载选项同时适用于搜索结果和直链。'),
     el('div', { class: 'search-panel' }, form, filterRow,
       el('div', { class: 'toolbar download-options' }, options.format, options.output)),

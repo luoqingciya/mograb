@@ -13,7 +13,7 @@ export interface Entry {
   task?: string;
   title?: string;
 }
-export interface Sample { ok: boolean; ms: number; time: number }
+export interface Sample { kind?: 'search' | 'probe'; ok: boolean; ms: number; time: number }
 export interface Reader { size: number; spacing: number; theme: string }
 
 let prefix = '';
@@ -68,8 +68,8 @@ export function changeBooks(ids: string[], patch: Partial<Entry>) {
 export const readerPrefs = () => read<Reader>('reader', { size: 17, spacing: 1.9, theme: 'auto' });
 export const saveReader = (prefs: Reader) => write('reader', prefs);
 export const samples = (id: string) => read<Sample[]>('quality:' + id, []);
-export function addSample(id: string, ok: boolean, ms: number) {
-  write('quality:' + id, [{ ok, ms: Math.round(ms), time: Date.now() }, ...samples(id)].slice(0, 20));
+export function addSample(id: string, ok: boolean, ms: number, kind: Sample['kind'] = 'probe') {
+  write('quality:' + id, [{ kind, ok, ms: Math.round(ms), time: Date.now() }, ...samples(id)].slice(0, 20));
 }
 export function quality(id: string) {
   const data = samples(id);
@@ -79,6 +79,31 @@ export function quality(id: string) {
   return [data[0]?.ok ? '可用' : '不可用', avg === null ? '' : avg + ' ms',
     '成功 ' + passed.length + '/' + data.length + '（' + Math.round(passed.length * 100 / data.length) + '%）']
     .filter(Boolean).join(' · ');
+}
+
+export function sourceScore(id: string): number | null {
+  const history = samples(id);
+  if (!history.length) return null;
+  const passes = history.filter(sample => sample.ok);
+  const reliability = (passes.length + 1.5) / (history.length + 2);
+  const speed = passes.length
+    ? passes.reduce((total, sample) => total + 2000 / (2000 + sample.ms), 0) / passes.length
+    : 0;
+  return Math.round(80 * reliability + 20 * speed);
+}
+
+export function chapterMatch<T extends { id: string; title: string; index: number }>(
+  reference: { title: string; index: number }, original: T[], candidate: T[],
+): T | undefined {
+  const title = normalize(reference.title);
+  const matches = (items: T[]) => items.filter(chapter => normalize(chapter.title) === title);
+  const other = matches(candidate);
+  const chapter = other[0];
+  if (!title || matches(original).length !== 1 || other.length !== 1
+    || chapter?.index !== reference.index
+    || original.filter(item => item.index === reference.index).length !== 1
+    || candidate.filter(item => item.index === reference.index).length !== 1) return undefined;
+  return chapter;
 }
 
 const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();

@@ -32,7 +32,15 @@ pub struct SearchError {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+pub struct SearchSample {
+    pub source_id: String,
+    pub ok: bool,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
 pub struct SearchResponse {
+    pub samples: Vec<SearchSample>,
     pub keyword: String,
     pub total: usize,
     pub items: Vec<SearchItem>,
@@ -130,6 +138,7 @@ pub async fn search(
             total: 0,
             items: Vec::new(),
             errors: Vec::new(),
+            samples: Vec::new(),
         }));
     }
 
@@ -139,15 +148,24 @@ pub async fn search(
         let kw = keyword.clone();
         set.spawn(async move {
             let sid = entry.spec.id.clone();
+            let start = std::time::Instant::now();
             let res = engine.search(&entry.spec, &kw, 1).await;
-            (sid, res)
+            (sid, start.elapsed().as_millis() as u64, res)
         });
     }
 
     let mut items = Vec::new();
     let mut errors = Vec::new();
+    let mut samples = Vec::new();
     while let Some(joined) = set.join_next().await {
-        let Ok((sid, res)) = joined else { continue };
+        let Ok((sid, elapsed_ms, res)) = joined else {
+            continue;
+        };
+        samples.push(SearchSample {
+            source_id: sid.clone(),
+            ok: res.is_ok(),
+            elapsed_ms,
+        });
         match res {
             Ok(hits) => {
                 for hit in hits.into_iter().take(limit) {
@@ -176,6 +194,7 @@ pub async fn search(
         total: items.len(),
         items,
         errors,
+        samples,
     }))
 }
 

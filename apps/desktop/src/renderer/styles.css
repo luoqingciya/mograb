@@ -917,3 +917,9 @@ fieldset.stack .inline-form { margin-bottom: 0; }
 .maintenance textarea { resize: vertical; flex: auto; }
 .maintenance .console { max-height: 240px; }
 .resume { margin-bottom: 12px; max-width: 100%; white-space: normal; }
+
+.edition-dialog { width: min(880px, calc(100vw - 48px)); }
+.edition-table { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.edition-table .panel-box { min-width: 0; }
+.edition-chapters { max-height: 260px; overflow: auto; overflow-wrap: anywhere; }
+.edition-chapters p { padding-block: 4px; }

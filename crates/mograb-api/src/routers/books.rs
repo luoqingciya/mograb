@@ -7,11 +7,13 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 use mograb_core::domain::book::Book;
-use mograb_core::domain::chapter::ChapterSummary as DomainChapterSummary;
+use mograb_core::domain::chapter::{ChapterSummary as DomainChapterSummary, normalize_url};
 use mograb_core::domain::enums::TaskType;
 use mograb_core::errors::MoGrabError;
+use mograb_core::task::edition::{EditionRef, chapter_number};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
+use std::collections::HashSet;
 use utoipa::ToSchema;
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -266,5 +268,152 @@ pub async fn update_book(
         missing: plan.missing,
         latest_chapter: plan.latest_chapter,
         dry_run: query.dry_run,
+    }))
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct EditionInput {
+    pub source_id: String,
+    pub url: String,
+}
+
+impl From<EditionInput> for EditionRef {
+    fn from(input: EditionInput) -> Self {
+        Self {
+            source_id: input.source_id,
+            url: input.url,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CatalogEntry {
+    pub index: i64,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EditionPreview {
+    pub title: String,
+    pub author: Option<String>,
+    pub status: String,
+    pub count: usize,
+    pub chapters: Vec<CatalogEntry>,
+    pub duplicate_titles: usize,
+    pub duplicate_indices: usize,
+    pub duplicate_urls: usize,
+    pub out_of_order: usize,
+    pub gaps: usize,
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/books/edition-preview", tag = "books",
+    summary = "预览书源版本目录",
+    request_body = EditionInput,
+    responses((status = 200, body = EditionPreview)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn edition_preview(
+    State(state): State<AppState>,
+    Json(input): Json<EditionInput>,
+) -> Result<Json<EditionPreview>, ApiError> {
+    let (book, catalog) = state.app.scheduler.preview_edition(&input.into()).await?;
+    let mut titles = HashSet::new();
+    let mut ordinals = HashSet::new();
+    let mut urls = HashSet::new();
+    let duplicate_titles = catalog
+        .iter()
+        .filter(|c| !titles.insert(c.title.trim()))
+        .count();
+    let duplicate_indices = catalog
+        .iter()
+        .filter_map(|c| chapter_number(&c.title))
+        .filter(|n| !ordinals.insert(*n))
+        .count();
+    let duplicate_urls = catalog
+        .iter()
+        .filter(|c| !urls.insert(normalize_url(&c.url)))
+        .count();
+    let numbered_pairs = catalog.windows(2).filter_map(|pair| {
+        Some((
+            chapter_number(&pair[0].title)?,
+            chapter_number(&pair[1].title)?,
+        ))
+    });
+    let out_of_order = numbered_pairs
+        .clone()
+        .filter(|(before, after)| before > after)
+        .count();
+    let gaps = numbered_pairs
+        .filter(|(before, after)| before.saturating_add(1) < *after)
+        .count();
+    Ok(Json(EditionPreview {
+        title: book.title,
+        author: book.author,
+        status: book.status.as_str().to_string(),
+        count: catalog.len(),
+        chapters: catalog
+            .into_iter()
+            .map(|c| CatalogEntry {
+                index: c.index,
+                title: c.title,
+            })
+            .collect(),
+        duplicate_titles,
+        duplicate_indices,
+        duplicate_urls,
+        out_of_order,
+        gaps,
+    }))
+}
+
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub struct BackupSource {
+    pub edition: Option<EditionInput>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/books/{book_id}/backup-source", tag = "books",
+    summary = "读取备用书源",
+    params(("book_id" = String, Path, description = "书籍 ID")),
+    responses((status = 200, body = BackupSource)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn get_backup_source(
+    Path(book_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<BackupSource>, ApiError> {
+    let edition = EditionRef::load(state.app.preferences.as_ref(), &book_id)
+        .await?
+        .map(|value| EditionInput {
+            source_id: value.source_id,
+            url: value.url,
+        });
+    Ok(Json(BackupSource { edition }))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/books/{book_id}/backup-source", tag = "books",
+    summary = "确认或清除备用书源",
+    params(("book_id" = String, Path, description = "书籍 ID")),
+    request_body = BackupSource,
+    responses((status = 200, body = BackupSource)),
+    security(("MoGrabToken" = []))
+)]
+pub async fn set_backup_source(
+    Path(book_id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<BackupSource>,
+) -> Result<Json<BackupSource>, ApiError> {
+    let edition = input.edition.map(EditionRef::from);
+    state
+        .app
+        .configure_backup_source(&book_id, edition.as_ref())
+        .await?;
+    Ok(Json(BackupSource {
+        edition: edition.map(|value| EditionInput {
+            source_id: value.source_id,
+            url: value.url,
+        }),
     }))
 }

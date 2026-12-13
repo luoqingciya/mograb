@@ -2,7 +2,7 @@
 //
 // 渲染进程入口：等 Tauri 后端就绪后加载完整功能页签。
 
-import type { SearchItem } from '../shared/types.js';
+import type { BookOut, SearchItem } from '../shared/types.js';
 import {
   THEME_MODE_LABEL,
   THEME_STORAGE_KEY,
@@ -37,7 +37,7 @@ const PAGES: Page[] = [
     label: '搜索',
     create: (arg) =>
       createSearchView({
-        alternate: arg as { title: string; source: string } | undefined,
+        alternate: arg as BookOut | undefined,
         onSources: () => switchTo('sources'),
         onDownload: (item, params) => void handleDownload(item, params),
         onDirectDownload: (sourceId, url, params) => void handleDirectDownload(sourceId, url, params),
@@ -50,7 +50,7 @@ const PAGES: Page[] = [
       createShelfView({
         initial: arg as ShelfInitialTarget | undefined,
         onNotify: notify,
-        onAlternate: (title, source) => switchTo('search', { title, source }),
+        onAlternate: book => switchTo('search', book),
         onGoToTasks: () => switchTo('tasks'),
       }),
   },

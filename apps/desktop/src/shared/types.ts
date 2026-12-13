@@ -64,6 +64,7 @@ export interface SearchError {
 }
 
 export interface SearchResponse {
+  samples?: { source_id: string; ok: boolean; elapsed_ms: number }[];
   keyword: string;
   total: number;
   items: SearchItem[];

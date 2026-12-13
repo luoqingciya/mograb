@@ -364,3 +364,32 @@ export const resetLibrary = () => invokeTauri<void>('reset_library');
 export const trayAvailable = () => invokeTauri<boolean>('tray_available');
 export const setCloseToTray = (enabled: boolean) => invokeTauri<boolean>('close_to_tray', { enabled });
 export const followNotification = (message: string) => invokeTauri<void>('follow_notification', { message });
+
+export interface EditionRef {
+  source_id: string;
+  url: string;
+}
+
+export interface EditionPreview {
+  title: string;
+  author: string | null;
+  status: string;
+  count: number;
+  chapters: { index: number; title: string }[];
+  duplicate_titles: number;
+  duplicate_indices: number;
+  duplicate_urls: number;
+  out_of_order: number;
+  gaps: number;
+}
+
+export const previewEdition = ({ source_id, url }: EditionRef) =>
+  request<EditionPreview>('/books/edition-preview', {
+    method: 'POST', body: JSON.stringify({ source_id, url }),
+  });
+export const getBackupSource = (id: string) =>
+  request<{ edition: EditionRef | null }>(`/books/${encodeURIComponent(id)}/backup-source`);
+export const saveBackupSource = (id: string, edition: EditionRef | null) =>
+  request<{ edition: EditionRef | null }>(`/books/${encodeURIComponent(id)}/backup-source`, {
+    method: 'PUT', body: JSON.stringify({ edition }),
+  });
